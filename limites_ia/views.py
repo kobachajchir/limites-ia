@@ -3,8 +3,10 @@
 import os
 import time
 import datetime as dt
+from functools import lru_cache, partial
+from math import ceil, floor
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from . import core, ui
 from . import coord_views
@@ -164,27 +166,51 @@ def left_text(d, win, now):
     return "sin uso"
 
 
+def next_resets(rows, now):
+    resets = []
+    for row in rows:
+        name = row["account"].get("name", "Cuenta")
+        data = row.get("data") or {}
+        for key, label in (("5h", "5 horas"), ("week", "Semanal")):
+            stamp = (data.get(key) or {}).get("resets_at")
+            if isinstance(stamp, (float, int)) and now < stamp < 253402214400:
+                resets.append((stamp, name, label))
+    return sorted(resets)
+
+
+def reset_badge(base, theme, u, layout, count):
+    horizontal = layout == "horizontal"
+    h = base.height if horizontal else max(24, round(28*u))
+    w = max(round((29+6*len(str(count)))*u), h) if horizontal else base.width
+    c = C(w, h, theme)
+    bg = theme["pill_bg"] if horizontal else theme["panel_bg"]
+    c.rrect(0, 0, w-1, h-1, min(7*u, h/2), fill=bg, outline=theme["pill_border"])
+    text = str(count)
+    color = theme["text"] if count else theme["sub"]
+    glyph = min(12*u, h*.36)
+    number_size = min(11*u, h*.31)
+    left = (w-glyph-c.textlen(text, number_size, "semibold")-5*u)/2
+    _glyph(c, "reset_count", left+glyph/2, h/2, glyph, color)
+    c.text(left+glyph+5*u, h/2, text, number_size, "semibold", fill=color)
+    size = (base.width+w, h) if horizontal else (w, base.height+h)
+    offset = (base.width, 0) if horizontal else (0, base.height)
+    result = Image.new("RGBA", size)
+    result.alpha_composite(base)
+    result.alpha_composite(c.image(), offset)
+    return result, (*offset, *size)
+
+
 # ====================================================================== píldora horizontal
 def pill_h(rows, t, u, H, hover=None):
-    pad, gap = 7 * u, 4 * u
-    D = H - 8 * u                        # diámetro del anillo
-    groups = []
-    for r in rows:
-        k = ui.kind_of(r["account"])
-        groups.append(k)
-    extra = sum(5 * u for i in range(1, len(rows)) if groups[i] != groups[i - 1])
-    Wd = int(round(pad * 2 + len(rows) * D + max(0, len(rows) - 1) * gap + extra))
+    pad, gap = coord_views.ACCOUNT_PAD*u, 3*u
+    D = max(8, H - 8*u)
+    Wd = int(round(pad*2 + len(rows)*D + max(0, len(rows)-1)*gap))
     c = C(Wd, H, t)
     rad = t["pill_radius"] if t["pill_radius"] is not None else H / 2.0
     c.rrect(0, 0, Wd, H, rad * (u if t["pill_radius"] is not None else 1), fill=t["pill_bg"],
             outline=t["pill_border"], width=1)
     hits, x = [], pad
     for i, r in enumerate(rows):
-        if i and groups[i] != groups[i - 1]:
-            if t["pill_border"]:
-                c.d.line(c.box(x + gap * 0.2, H * 0.3, x + gap * 0.2, H * 0.7), fill=t["pill_border"],
-                         width=max(1, int(c.s(1))))
-            x += 5 * u
         cx, cy = x + D / 2.0, H / 2.0
         if hover == i:
             c.rrect(x - 2 * u, 3 * u, x + D + 2 * u, H - 3 * u, 6 * u, fill=t["pill_hover"])
@@ -240,6 +266,101 @@ def pill_v(rows, t, u, hover=None):
 PANEL_W, M = 384, 18          # ancho y margen para la sombra (dp)
 
 
+class PanelCanvas(C):
+    SS = 1  # fuentes rasterizadas a la resolución final; los botones mantienen 2x
+
+
+def panel_geometry(row_count, u, sidebar):
+    body_w = PANEL_W + (coord_views.SIDE_WIDTH if sidebar else 0)
+    body_h = 98 + row_count * 120
+    if sidebar:
+        body_h = max(body_h, coord_views.SIDE_MIN_H)
+    return int((body_w + 2*M)*u), int((body_h + 2*M)*u), body_w*u, body_h*u, M*u
+
+
+@lru_cache(maxsize=3)
+def _panel_shadow(size, bounds, radius, blur, alpha):
+    mask = Image.new("L", size)
+    ImageDraw.Draw(mask).rounded_rectangle(bounds, radius=radius, fill=alpha)
+    result = Image.new("RGBA", size)
+    result.putalpha(mask.filter(ImageFilter.GaussianBlur(blur)))
+    return result
+
+
+def _header_button(c, box, hover, amount, *, u, t, glyph, selected, motion):
+    x1, y1, x2, y2 = box
+    fill = solid(t["panel_bg"], t["pill_hover"] if hover or selected else t["button"])
+    fill = ui.blend(fill, solid(t["panel_bg"], ui.with_alpha(t["text"], 60)), amount)
+    inset = amount * u if motion else 0
+    c.rrect(x1+inset, y1+inset, x2-inset, y2-inset, 7*u, fill=fill)
+    _glyph(c, glyph, (x1+x2)/2, (y1+y2)/2, 13*u*(1-.06*amount if motion else 1),
+           t["text"] if hover else t["sub"])
+
+
+def reset_geometry(count, u):
+    return int(420*u), int((122+max(1, count)*49)*u)
+
+
+def reset_panel(resets, t, u, motion):
+    w, h = reset_geometry(len(resets), u)
+    m = M*u
+    bg = t["panel_bg"]
+    radius = t["panel_r"]*u
+    c = PanelCanvas(w, h, t)
+    c.img.paste(_panel_shadow((w, h), (m, m+6*u, w-m, h-m+6*u), radius, 14*u, t["shadow"]))
+    c.rrect(m, m, w-m, h-m, radius, fill=bg, outline=t["panel_border"])
+    left, right = m+15*u, w-m-15*u
+    c.text(left, m+22*u, "Próximos reinicios", 15*u, "semibold")
+    c.text(left, m+42*u, "Ventanas de uso · Hora local", 10*u, fill=t["sub"])
+    close = (right-28*u, m+10*u, right, m+38*u)
+    controls = {"close": (close, partial(_header_button, u=u, t=t, glyph="close",
+                                         selected=False, motion=motion))}
+    if not resets:
+        c.text(left, m+76*u, "Las cuentas todavía no informaron próximos reinicios.",
+               10*u, fill=t["sub"])
+    for idx, (stamp, name, label) in enumerate(resets):
+        y = m+(59+idx*49)*u
+        c.rrect(left, y, right, y+42*u, 6*u, fill=solid(bg, t["card"]))
+        name = c.fit(name, 11*u, "semibold", right-left-120*u)
+        c.text(left+10*u, y+13*u, name, 11*u, "semibold")
+        c.text(left+10*u, y+30*u, label, 9.5*u, fill=t["sub"])
+        deadline = dt.datetime.fromtimestamp(stamp).strftime("%d/%m · %H:%M")
+        c.text(right-10*u, y+21*u, deadline, 11*u, "semibold", anchor="rm")
+    return c.img, {"close": close}, m, controls
+
+
+class PanelControls:
+    """Dibuja sólo los rectángulos de los botones sobre una escena ya preparada."""
+
+    def __init__(self, blank, buttons, theme, backdrop):
+        self.blank, self.buttons, self.theme, self.backdrop = blank, buttons, theme, backdrop
+        self.normal = blank.copy()
+        for name in buttons:
+            pos, tile = self._tile(name, False, 0)
+            self.normal.paste(tile, pos)
+
+    def _tile(self, name, hover, amount):
+        (x1, y1, x2, y2), draw = self.buttons[name]
+        x, y = floor(x1), floor(y1)
+        bounds = (x, y, ceil(x2)+1, ceil(y2)+1)
+        patch = C(bounds[2]-x, bounds[3]-y, self.theme)
+        draw(patch, (x1-x, y1-y, x2-x, y2-y), hover, amount)
+        # Pintar sobre el color del panel conservando su alfa y el borde antialias.
+        overlay = patch.image()
+        color = overlay.convert("RGB")
+        color.putalpha(self.theme["panel_bg"][3])
+        if self.backdrop is not None:
+            color = Image.alpha_composite(self.backdrop.crop(bounds), color)
+        tile = self.blank.crop(bounds)
+        tile.paste(color, (0, 0), overlay.getchannel("A").point(
+            lambda a: min(255, round(a*255/max(1, self.theme["panel_bg"][3])))))
+        return (x, y), tile
+
+    def patches(self, previous, hover, press, amount):
+        current = {name for name in (hover, press if amount else None) if name in self.buttons}
+        for name in current | previous:
+            yield self._tile(name, name == hover, amount if name == press else 0)
+
 def with_backdrop(image, backdrop, margin, radius):
     """Instantánea desenfocada en RAM; sólo bajo el cuerpo redondeado, sin tapar sombra."""
     mask = Image.new('L', image.size, 0)
@@ -251,20 +372,16 @@ def with_backdrop(image, backdrop, margin, radius):
 
 
 def panel(rows, t, u, now, last_refresh, hover_btn=None, press_btn=None, press_amount=0.0, motion=True,
-          *, coord_state=None, coord_pending=False, coord_button=False):
+          *, coord_state=None, coord_pending=False, coord_button=False, controls=None):
     side = coord_views.SIDE_WIDTH * u if coord_state is not None else 0
-    W_ = PANEL_W * u + side
-    m = M * u
+    w, h, W_, H_, m = panel_geometry(len(rows), u, coord_state is not None)
     p = 16 * u
     head = 56 * u
     rh, gap = 112 * u, 8 * u
     foot = 34 * u
-    H_ = head + len(rows) * (rh + gap) - gap + p + foot
-    if coord_state is not None:
-        H_ = max(H_, coord_views.SIDE_MIN_H * u)
-    c = C(W_ + 2 * m, H_ + 2 * m, t)
+    c = PanelCanvas(w, h, t)
     pr = t["panel_r"] * u
-    c.shadow(m, m, m + W_, m + H_, pr, blur=14 * u, alpha=t["shadow"], dy=6 * u)
+    c.img.paste(_panel_shadow((w, h), (m, m+6*u, m+W_, m+H_+6*u), pr, 14*u, t["shadow"]))
     c.rrect(m, m, m + W_, m + H_, pr, fill=t["panel_bg"], outline=t["panel_border"], width=1)
     # cabecera
     x0, y0 = m + side + p, m
@@ -279,13 +396,11 @@ def panel(rows, t, u, now, last_refresh, hover_btn=None, press_btn=None, press_a
         bw = 30 * u
         b = (bx - bw, y0 + 15 * u, bx, y0 + 15 * u + bw)
         selected = name == "coord:panel" and coord_state is not None
-        fill = solid(t["panel_bg"], t["pill_hover"] if hover_btn == name or selected else t["button"])
-        amount = press_amount if press_btn == name else 0
-        fill = ui.blend(fill, solid(t['panel_bg'], ui.with_alpha(t['text'], 60)), amount)
-        inset = amount * u if motion else 0
-        c.rrect(b[0]+inset, b[1]+inset, b[2]-inset, b[3]-inset, 7 * u, fill=fill)
-        _glyph(c, glyph, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2,
-               13 * u * (1-.06*amount if motion else 1), t["sub"] if hover_btn != name else t["text"])
+        draw = partial(_header_button, u=u, t=t, glyph=glyph, selected=selected, motion=motion)
+        if controls is None:
+            draw(c, b, hover_btn == name, press_amount if press_btn == name else 0)
+        else:
+            controls[name] = (b, draw)
         hits[name] = b
         bx -= bw + 6 * u
     # filas
@@ -297,8 +412,8 @@ def panel(rows, t, u, now, last_refresh, hover_btn=None, press_btn=None, press_a
            9.5 * u, fill=t["faint"], anchor="mm")
     if coord_state is not None:
         coord_views.sidebar(c, t, u, m, m, H_, coord_state, hover_btn, press_btn, press_amount,
-                            hits, coord_pending)
-    return c.image(), hits, m
+                            hits, coord_pending, controls)
+    return c.img, hits, m
 
 
 def _row(c, t, u, r, x1, y, x2, rh, now):
@@ -347,7 +462,11 @@ def _row(c, t, u, r, x1, y, x2, rh, now):
 def _glyph(c, kind, cx, cy, s, color):
     w = max(1, int(c.s(1.6 * s / 13)))
     h = s / 2.0
-    if kind == "coord":
+    if kind == "reset_count":
+        c.circle(cx, cy, h*.84, outline=color, width=max(.8, s*.09))
+        c.d.line(c.box(cx, cy-h*.55, cx, cy), fill=color, width=w)
+        c.d.line(c.box(cx, cy, cx+h*.36, cy+h*.22), fill=color, width=w)
+    elif kind == "coord":
         c.circle(cx-h*.7, cy, h*.24, fill=color)
         c.d.line(c.box(cx-h*.22, cy, cx+h*.76, cy), fill=color, width=w)
         for offset in (-h*.37, h*.37):

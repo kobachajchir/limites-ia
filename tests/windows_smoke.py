@@ -3,6 +3,7 @@ Ejecutar con Python 3.13 desde Windows: python tests/windows_smoke.py [directori
 """
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import time
@@ -10,7 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from PIL import Image, ImageChops, ImageGrab
-from limites_ia import app, coordinator, coord_views, core, ui, views
+from limites_ia import app, coord_signal, coordinator, coord_views, core, ui, views
 
 out = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(tempfile.mkdtemp(prefix='limites-test-'))
 out.mkdir(parents=True, exist_ok=True)
@@ -147,6 +148,38 @@ def scenarios():
     outside(); yield 400
     closed('Clic fuera cierra ambas secciones')
 
+    sent = dict(id='test-ipc', agent='claude', role='consult', status='running', pid=os.getpid(),
+                cwd=str(out / 'Otro proyecto'))
+    sender = Path(coord_signal.__file__).resolve()
+    child = subprocess.run([sys.executable, '-c',
+                            'import json,sys; sys.path.insert(0,sys.argv[1]); '
+                            'from coord_signal import notify; sys.exit(not notify(json.loads(sys.argv[2])))',
+                            str(sender.parent), json.dumps(sent)], capture_output=True, timeout=5)
+    check('Notificación Win32 aceptada desde otro proceso', child.returncode == 0)
+    yield 140
+    check('Notificación directa sin carpeta seleccionada', a.coord_state.active == 1 and
+          a.coord_state.runs[0].id == 'test-ipc')
+    check('Recepción no abre el panel', not a.panel_open)
+    check('Notificación de fin aceptada', coord_signal.notify(dict(sent, status='done')))
+    yield 140
+    check('Fin directo detiene el brillo', a.coord_state.active == 0 and a._coord_after is None)
+    check('Separador compacto', a.coord_hit[2]-a.coord_hit[0] <= 1.3*a.pill.h)
+    coords = a.hits
+    check('Distancia uniforme por proveedor', len(coords) > 2 and
+          max(coords[i+1][0]-coords[i][0] for i in range(len(coords)-1))-
+          min(coords[i+1][0]-coords[i][0] for i in range(len(coords)-1)) < .01)
+    check('Cuenta los reinicios de 5 h y semana', len(a.resets) == len(a.rows)*2)
+    x1,y1,x2,y2 = a.reset_hit
+    a.pill_event('click', (x1+x2)//2, (y1+y2)//2)
+    yield 400
+    check('Píldora de reinicios abre su propia vista', a.panel_open and a.reset_panel and
+          set(a.panel_hits) == {'close'})
+    img, _, _, _ = views.reset_panel(a.resets, a.t, 1, a.motion)
+    img.save(out/'reinicios-demo.png')
+    a._pill_frame.save(out/'pildora-compacta.png')
+    send(0x201); send(0x202); yield 400
+    closed('Cierra la vista de reinicios')
+
 steps=scenarios()
 def advance():
     try:
@@ -154,6 +187,8 @@ def advance():
     except StopIteration:
         a.quit()
         check('UIThread terminado', not a.uit._thread.is_alive())
+        check('Sin widget, el aviso se ignora', not coord_signal.notify(
+            dict(id='closed', agent='claude', role='consult', status='running', pid=os.getpid())))
         (out/'results.json').write_text(json.dumps(checks,ensure_ascii=False,indent=2),encoding='utf-8')
         print(json.dumps(checks,ensure_ascii=False))
         return

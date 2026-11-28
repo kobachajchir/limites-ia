@@ -85,3 +85,15 @@ afuera con el lateral abierto. Se mantienen las 33 comprobaciones de la versión
 
 Las pruebas unitarias cubren los metadatos de corridas interrumpidas, la espera de
 entrega, los resultados parciales y la selección de carpetas.
+
+## Píldoras y rendimiento en 3.3.0
+
+La prueba de Windows verifica el ancho compacto, la separación uniforme, el contador de
+ventanas, la apertura y cierre de la lista de reinicios y el aviso de actividad desde
+otro proceso. Prueba que el aviso marque un proyecto que no figura en la configuración
+y que el emisor vuelva normalmente si el widget está cerrado.
+
+En esta PC, con cinco cuentas y escala 1,30, dibujar un cuadro de presión con el panel
+lateral abierto pasó de una mediana de 246 ms para el panel completo a 0,37 ms para
+preparar los píxeles del botón. La medición incluye la conversión a BGRA y no incluye
+el compositor de Windows. El segmento del Coordinador pasó de 146 a 38 px.

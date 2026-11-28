@@ -57,6 +57,8 @@ class App:
         self.hits = []
         self.panel_hits = {}
         self.panel_m = 0
+        self._panel_controls = None
+        self._panel_hot = set()
         self.coord_script = coordinator.find_script()
         self.coord_state = coordinator.State(installed=bool(self.coord_script))
         self.coord_hit = None
@@ -64,12 +66,20 @@ class App:
         self.coord_pending = False
         self.coord_reading = False
         self.coord_dialog = None
+        self._coord_folder_state = self.coord_state
+        self._coord_notices = {}
+        self._coord_after = None
         self._pill_base = None
+        self._pill_frame = None
+        self.reset_hit = None
+        self.reset_panel = False
+        self.resets = []
 
         # ventanas en su propio hilo; sus eventos llegan por la cola
         self.uit = ui.UIThread([(lambda k, x, y: self.q.put(("pill", (k, x, y))), False),
                                 (lambda k, x, y: self.q.put(("panel", (k, x, y))), False),
-                                (None, True)], on_outside=lambda x, y: self.q.put(("outside", (x, y))))
+                                (None, True)], on_outside=lambda x, y: self.q.put(("outside", (x, y))),
+                               on_coord=lambda data: self.q.put(("coord_notice", data)))
         self.pill, self.panel, self.tipw = self.uit.windows
         self.pill.drag_threshold = int((12 if self.dock else 5) * self.dpi)
 
@@ -91,7 +101,6 @@ class App:
         self.root.after(400, self.keep_top)
         self.root.after(4000, self._promote_icon)
         self.root.after(0, self._coord_tick)
-        self.root.after(33, self._coord_frame)
 
     # ------------------------------------------------------------------ escala
     @staticmethod
@@ -131,8 +140,14 @@ class App:
                     self.outside_event(*val)
                 elif kind == "coord_state":
                     self.coord_reading = False
+                    script, state, checked = val
+                    for old, new in checked:
+                        if self._coord_notices.get(old.run.id) == old:
+                            self._coord_notices[old.run.id] = new
                     if not self.coord_pending:
-                        self._set_coord_state(*val)
+                        self._set_coord_state(script, state)
+                elif kind == "coord_notice":
+                    self._receive_coord_notice(val)
                 elif kind == "coord_saved":
                     self.coord_pending = False
                     error, snapshot = val
@@ -198,19 +213,26 @@ class App:
     # ------------------------------------------------------------------ píldora
     def render_pill(self):
         rows = self.view_rows()
+        self.resets = views.next_resets(rows, time.time())
         if self.layout == "horizontal":
             img, self.hits = views.pill_h(rows, self.t, self.u, self.pill_height(), self.hover)
         else:
             img, self.hits = views.pill_v(rows, self.t, self.u, self.hover)
         self._pill_base = img
-        self._present_pill()
+        self._rebuild_pill()
 
-    def _present_pill(self, phase=None):
+    def _rebuild_pill(self):
+        self._pill_frame, self.coord_hit = coord_views.attach_pill(
+            self._pill_base, self.t, self.u, self.coord_state, self.layout)
+        self._pill_frame, self.reset_hit = views.reset_badge(
+            self._pill_frame, self.t, self.u, self.layout, len(self.resets))
+        self._present_pill(self._pill_frame)
+        self._schedule_coord_frame()
+
+    def _present_pill(self, img):
         if not self.show_bubble:
             self.pill.hide()
             return
-        img, self.coord_hit = coord_views.attach_pill(self._pill_base, self.t, self.u, self.coord_state,
-                                                      self.layout, phase)
         if self.pill.dragging:
             self.pill.show(img, self.pill.x, self.pill.y, 255 * self.opacity)
             return
@@ -238,12 +260,16 @@ class App:
             self.render_pill()
             return
         if kind == "click":
-            if self.coord_hit and self._coord_hit_at(x, y):
-                if self.panel_open and self.coord_side:
+            if self._hit_rect(self.reset_hit, x, y):
+                self._toggle_resets()
+            elif self._hit_rect(self.coord_hit, x, y):
+                if self.panel_open and self.coord_side and not self.reset_panel:
                     self.close_panel()
                 else:
                     self._toggle_coord()
             else:
+                if not self.panel_open:
+                    self.reset_panel = False
                 self.toggle_panel()
             return
         if kind == "rup":
@@ -266,8 +292,11 @@ class App:
                 else:
                     self.show_tip(i)
 
-    def _coord_hit_at(self, x, y):
-        left, top, right, bottom = self.coord_hit
+    @staticmethod
+    def _hit_rect(bounds, x, y):
+        if bounds is None:
+            return False
+        left, top, right, bottom = bounds
         return left <= x < right and top <= y < bottom
 
     # ------------------------------------------------------------------ coordinador
@@ -275,35 +304,72 @@ class App:
         if not self.coord_reading and not self.coord_pending:
             self.coord_reading = True
             folders = tuple(self.cfg.get("coord_folders", ()))
+            live = tuple(event for event in self._coord_notices.values() if event.run.status == 'running')
 
             def read():
                 script = coordinator.find_script()
-                self.q.put(("coord_state", (script, coordinator.read_state(script, folders))))
+                self.q.put(("coord_state", (script, coordinator.read_state(script, folders),
+                                             [(event, coordinator.check_notice(event)) for event in live])))
 
             threading.Thread(target=read, daemon=True).start()
         self.root.after(900, self._coord_tick)
 
     def _set_coord_state(self, script, state):
         self.coord_script = script
+        self._coord_folder_state = state
+        self._show_coord_state()
+
+    def _receive_coord_notice(self, payload):
+        notice = coordinator.decode_notice(payload)
+        if not notice:
+            return
+        previous = self._coord_notices.get(notice.run.id)
+        if previous and previous.time > notice.time:
+            return
+        self._coord_notices[notice.run.id] = notice
+        if len(self._coord_notices) > 64:
+            oldest = min(self._coord_notices.values(), key=lambda item: (item.run.status == 'running', item.time))
+            self._coord_notices.pop(oldest.run.id)
+        self._show_coord_state()
+
+    def _show_coord_state(self):
+        state = coordinator.merge_notices(self._coord_folder_state, self._coord_notices.values())
         if state != self.coord_state:
+            old = self.coord_state
             self.coord_state = state
-            self._present_pill()
-            if self.panel_open and self.coord_side and not self.anim:
+            if (old.pair, bool(old.active), old.mode, old.installed) != (
+                    state.pair, bool(state.active), state.mode, state.installed):
+                self._rebuild_pill()
+            if self.panel_open and self.coord_side and not self.reset_panel and not self.anim:
                 self.render_panel()
 
+    def _schedule_coord_frame(self):
+        if self._coord_after is None and self.coord_state.active and self.motion and self.show_bubble:
+            self._coord_after = self.root.after(33, self._coord_frame)
+
     def _coord_frame(self):
+        self._coord_after = None
         if self.coord_state.active and self.motion and self.show_bubble and not self.pill.dragging:
-            self._present_pill(time.monotonic()/1.45)
-            delay = 33
-        else:
-            delay = 200
-        self.root.after(delay, self._coord_frame)
+            image = coord_views.activity_frame(self._pill_frame, self.coord_hit, self.t['light'],
+                                                time.monotonic()/1.45)
+            self._present_pill(image)
+            self._schedule_coord_frame()
 
     def _toggle_coord(self):
         was_open = self.panel_open
-        self.coord_side = not self.coord_side if was_open else True
+        self.coord_side = not self.coord_side if was_open and not self.reset_panel else True
         if was_open:
             self.close_panel(instant=True)
+        self.reset_panel = False
+        self.open_panel()
+
+    def _toggle_resets(self):
+        if self.panel_open and self.reset_panel:
+            self.close_panel()
+            return
+        if self.panel_open:
+            self.close_panel(instant=True)
+        self.reset_panel = True
         self.open_panel()
 
     def _save_coord(self, *, mode=None, roles=None):
@@ -418,30 +484,52 @@ class App:
         self.tipw.hide()
 
     # ------------------------------------------------------------------ panel
-    def render_panel(self, present=True):
+    def _panel_geometry(self, row_count):
+        if self.reset_panel:
+            w, h = views.reset_geometry(len(self.resets), self.u)
+        else:
+            w, h, _, _, _ = views.panel_geometry(row_count, self.u, self.coord_side)
+        max_w, max_h = (length - 16*self.dpi for length in self.screen())
+        return self.u * min(1, max_w/w, max_h/h)
+
+    def render_panel(self, present=True, capture=False):
         # Eventos leave/move encolados antes de hide nunca deben resucitar la ventana.
         if not self.panel_open:
             return
-        def draw(scale):
-            return views.panel(self.view_rows(), self.t, scale, time.time(), self.last_refresh,
-                               self.hover_btn, self.press_btn, self.press_amount, self.motion,
-                               coord_state=self.coord_state if self.coord_side else None,
-                               coord_pending=self.coord_pending, coord_button=True)
-
-        img, self.panel_hits, self.panel_m = draw(self.u)
-        self.panel_u = self.u
-        max_w = self.screen()[0] - 16 * self.dpi
-        max_h = self.screen()[1] - 16 * self.dpi
-        if img.height > max_h or img.width > max_w:
-            self.panel_u *= min(max_h / img.height, max_w / img.width)
-            img, self.panel_hits, self.panel_m = draw(self.panel_u)
+        rows = self.view_rows()
+        self.panel_u = self._panel_geometry(len(rows))
+        if self.reset_panel:
+            img, self.panel_hits, self.panel_m, controls = views.reset_panel(
+                self.resets, self.t, self.panel_u, self.motion)
+        else:
+            controls = {}
+            img, self.panel_hits, self.panel_m = views.panel(
+                rows, self.t, self.panel_u, time.time(), self.last_refresh, motion=self.motion,
+                coord_state=self.coord_state if self.coord_side else None,
+                coord_pending=self.coord_pending, coord_button=True, controls=controls)
         x, y = self.panel_xy(img.width, img.height, self.panel_m)
+        if capture:
+            self._capture_backdrop(x, y, *img.size)
+        backdrop = None
         if self._backdrop is not None and self._backdrop.size == img.size:
-            img = views.with_backdrop(img, self._backdrop, self.panel_m, self.t['panel_r'] * self.panel_u)
-        self.panel.set_image(img)
-        if present and not self.anim:
-            self.panel.update(x, y, 255 * self.opacity)
+            backdrop = self._backdrop
+            img = views.with_backdrop(img, backdrop, self.panel_m, self.t['panel_r'] * self.panel_u)
+        self._panel_controls = views.PanelControls(img, controls, self.t, backdrop)
+        self._panel_hot.clear()
+        self.panel.set_image(self._panel_controls.normal)
+        self._paint_panel_controls(present, x, y)
         return x, y
+
+    def _paint_panel_controls(self, present=True, x=None, y=None):
+        if not self.panel_open or self._panel_controls is None:
+            return
+        for pos, tile in self._panel_controls.patches(
+                self._panel_hot, self.hover_btn, self.press_btn, self.press_amount):
+            self.panel.patch_image(pos, tile)
+        self._panel_hot = {name for name in (self.hover_btn, self.press_btn if self.press_amount else None)
+                           if name in self._panel_controls.buttons}
+        if present and not self.anim:
+            self.panel.update(x, y, 255*self.opacity)
 
     def panel_xy(self, w, h, m):
         sw, sh = self.screen()
@@ -475,10 +563,7 @@ class App:
         self.hover_btn = self.press_btn = self._press_origin = None
         self.press_amount = 0.0
         self._backdrop = None
-        x, y = self.render_panel(present=False)
-        self._capture_backdrop(x, y)
-        if self._backdrop is not None:
-            self.render_panel(present=False)
+        x, y = self.render_panel(present=False, capture=True)
         self.uit.watch_outside(True)
         self.anim = ("open", time.monotonic(), x, y, 0.0, y + self._slide(), 1.0, y)
         self._anim_step()
@@ -487,6 +572,7 @@ class App:
         if not self.panel_open:
             return
         self.panel_open = False
+        self._panel_controls = None
         self.hover_btn = self.press_btn = self._press_origin = None
         self.uit.watch_outside(False)
         self._cancel_anim()
@@ -514,17 +600,17 @@ class App:
             self._anim_after = None
         self.anim = None
 
-    def _capture_backdrop(self, x, y):
+    def _capture_backdrop(self, x, y, width, height):
         if self.style != 'win11' or not self.blur_radius:
             return
         from PIL import ImageGrab, ImageFilter
         try:
             x, y = int(x), int(y)
             pad = self.blur_radius * 2
-            image = ImageGrab.grab(bbox=(x-pad, y-pad, x+self.panel.w+pad, y+self.panel.h+pad),
+            image = ImageGrab.grab(bbox=(x-pad, y-pad, x+width+pad, y+height+pad),
                                    all_screens=True)
             self._backdrop = image.filter(ImageFilter.GaussianBlur(self.blur_radius)).crop(
-                (pad, pad, pad+self.panel.w, pad+self.panel.h)).convert('RGBA')
+                (pad, pad, pad+width, pad+height)).convert('RGBA')
         except OSError as exc:
             print('Sin desenfoque de fondo:', exc, file=sys.stderr)
 
@@ -560,21 +646,23 @@ class App:
                 btn = name
         if kind == 'down':
             self._press_origin = btn
-            self._button_feedback(btn, 1.0)
+            if btn is not None:
+                self._button_feedback(btn, 1.0)
         elif kind in ('up', 'cancel'):
-            self._button_feedback(self.press_btn, 0.0)
+            if self.press_btn is not None:
+                self._button_feedback(self.press_btn, 0.0)
             if kind == 'cancel':
                 self._press_origin = None
         elif kind == "move":
             if btn != self.hover_btn:
                 self.hover_btn = btn
                 if not self.anim:
-                    self.render_panel()
+                    self._paint_panel_controls()
         elif kind == "leave":
             if self.hover_btn:
                 self.hover_btn = None
                 if not self.anim:
-                    self.render_panel()
+                    self._paint_panel_controls()
         elif kind == "click":
             if btn != self._press_origin:
                 return
@@ -609,7 +697,7 @@ class App:
             k = min(1.0, (time.monotonic()-t0)/0.12)
             self.press_amount = start + (target-start)*ui.ease_out(k)
             if not self.anim:
-                self.render_panel()
+                self._paint_panel_controls()
             if k < 1:
                 self._press_after = self.root.after(16, step)
             elif target == 0:
@@ -638,6 +726,7 @@ class App:
                   for i, a in enumerate(self.cfg["accounts"]) if a.get("type") == "manual"]
         e = [("item", "toggle", "Mostrar / ocultar panel", False), ("item", "refresh", "Actualizar ahora", False),
              ("item", "coord_panel", "Abrir Coordinador", False),
+             ("item", "reset_panel", "Próximos reinicios", False),
              ("sep",),
              ("sub", "Estilo", styles), ("sub", "Disposición", layouts),
              ("sub", "Tamaño", sizes), ("sub", "Opacidad", ops),
@@ -662,12 +751,17 @@ class App:
     def command(self, c):
         if c == "toggle":
             if time.monotonic() - self._outside_closed_at >= 0.4:
+                if not self.panel_open:
+                    self.reset_panel = False
                 self.toggle_panel()
         elif c == "refresh":
             self.refresh()
         elif c == "coord_panel":
-            if not self.panel_open or not self.coord_side:
+            if not self.panel_open or not self.coord_side or self.reset_panel:
                 self._toggle_coord()
+        elif c == "reset_panel":
+            if not self.panel_open or not self.reset_panel:
+                self._toggle_resets()
         elif c == "dock":
             self.dock = not self.dock
             self.pill.drag_threshold = int((12 if self.dock else 5) * self.dpi)

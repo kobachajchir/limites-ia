@@ -24,3 +24,8 @@ del agente en las carpetas seleccionadas. Usa el resultado del reporte cuando ha
 distinguir éxito, fallo y entrega parcial. Conservá los archivos completos de `.coord`,
 prompts y logs fuera del repositorio. Los cambios de modo ejecutan el CLI de la skill instalada
 y pueden modificar las reglas globales de los agentes.
+
+Con el adaptador configurado, la skill avisa a la ventana de Límites IA mediante
+un mensaje de Windows que contiene ID de corrida, estado, rol, agente, PID y
+nombre de proyecto. La recepción valida los valores y sólo puede cambiar el indicador
+visual. Los avisos se mantienen en memoria durante la sesión del widget.

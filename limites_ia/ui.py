@@ -11,6 +11,7 @@ import time
 from ctypes import wintypes as W
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
+from . import coord_signal
 
 # ============================================================== tema
 BG = (21, 23, 29, 246)
@@ -289,7 +290,7 @@ kernel32.GetModuleHandleW.argtypes = [W.LPCWSTR]
 
 _windows = {}
 _proc_ref = None
-_CLASS = "LimitesIALayered"
+_CLASS = coord_signal.WINDOW_CLASS
 
 
 def _wndproc(hwnd, msg, wparam, lparam):
@@ -325,15 +326,17 @@ class Layered:
     """Ventana popup con transparencia por píxel. on_event(tipo, x, y) con coordenadas de cliente:
     'move', 'leave', 'down', 'up', 'rup' (clic derecho)."""
 
-    def __init__(self, on_event=None, clickthrough=False):
+    def __init__(self, on_event=None, clickthrough=False, on_coord=None):
         _ensure_class()
         ex = 0x00080000 | 0x00000008 | 0x00000080 | 0x08000000  # LAYERED | TOPMOST | TOOLWINDOW | NOACTIVATE
         if clickthrough:
             ex |= 0x00000020  # TRANSPARENT
-        self.hwnd = user32.CreateWindowExW(ex, _CLASS, "Límites IA", 0x80000000, 0, 0, 1, 1,  # WS_POPUP
+        title = coord_signal.WINDOW_TITLE if on_coord else "Límites IA"
+        self.hwnd = user32.CreateWindowExW(ex, _CLASS, title, 0x80000000, 0, 0, 1, 1,  # WS_POPUP
                                            None, None, kernel32.GetModuleHandleW(None), None)
         _windows[self.hwnd] = self
         self.on_event = on_event
+        self.on_coord = on_coord
         self.drag_threshold = None   # None = no arrastrable; si no, píxeles para empezar a arrastrar
         self.dragging = False
         self._down = None
@@ -341,10 +344,20 @@ class Layered:
         self.x = self.y = 0
         self.w = self.h = 1
         self._bytes = None
+        self._surface = None
+        self._submitted = None
+        self._image_dirty = False
+        self._patches = {}
         self._tracking = False
         self.alpha = 255
 
     def _handle(self, msg, wparam, lparam):
+        if msg == coord_signal.WM_COPYDATA and self.on_coord:
+            payload = coord_signal.receive(lparam)
+            if payload:
+                self.on_coord(payload)
+                return 1
+            return 0
         if msg == WM_UI_CONTROL and hasattr(self, '_control'):
             self._control(wparam)
             return 0
@@ -408,6 +421,55 @@ class Layered:
     def set_image(self, img):
         self.w, self.h = img.size
         self._bytes = premultiplied_bgra(img)
+        self._image_dirty = True
+        self._patches.clear()
+        self._submitted = None
+
+    def patch_image(self, pos, img):
+        x, y = pos
+        if 0 <= x <= self.w-img.width and 0 <= y <= self.h-img.height:
+            self._patches[pos] = (img.width, img.height, premultiplied_bgra(img))
+            self._submitted = None
+
+    def _free_surface(self):
+        if self._surface:
+            mem, bmp, old, _, _ = self._surface
+            gdi32.SelectObject(mem, old)
+            gdi32.DeleteObject(bmp)
+            gdi32.DeleteDC(mem)
+            self._surface = None
+
+    def _image_dc(self):
+        size = (self.w, self.h)
+        if self._surface and self._surface[4] != size:
+            self._free_surface()
+        if self._surface is None:
+            mem = gdi32.CreateCompatibleDC(None)
+            if not mem:
+                return None
+            bmi = BITMAPINFOHEADER()
+            bmi.biSize = ctypes.sizeof(bmi)
+            bmi.biWidth, bmi.biHeight = self.w, -self.h
+            bmi.biPlanes, bmi.biBitCount = 1, 32
+            bits = ctypes.c_void_p()
+            bmp = gdi32.CreateDIBSection(mem, ctypes.byref(bmi), 0, ctypes.byref(bits), None, 0)
+            if not bmp:
+                gdi32.DeleteDC(mem)
+                return None
+            old = gdi32.SelectObject(mem, bmp)
+            self._surface = (mem, bmp, old, bits, size)
+            self._image_dirty = True
+        mem, _, _, bits, _ = self._surface
+        if self._image_dirty:
+            ctypes.memmove(bits, self._bytes, len(self._bytes))
+            self._image_dirty = False
+        for (x, y), (width, height, data) in self._patches.items():
+            stride = width*4
+            for i in range(height):
+                offset = ((y+i)*self.w+x)*4
+                ctypes.memmove(bits.value+offset, data[i*stride:(i+1)*stride], stride)
+        self._patches.clear()
+        return mem
 
     def update(self, x=None, y=None, alpha=None):
         if self._bytes is None:
@@ -416,24 +478,17 @@ class Layered:
             self.x, self.y = int(x), int(y)
         if alpha is not None:
             self.alpha = int(max(0, min(255, alpha)))
-        screen = user32.GetDC(None)
-        mem = gdi32.CreateCompatibleDC(screen)
-        bmi = BITMAPINFOHEADER()
-        bmi.biSize = ctypes.sizeof(BITMAPINFOHEADER)
-        bmi.biWidth, bmi.biHeight = self.w, -self.h  # top-down
-        bmi.biPlanes, bmi.biBitCount = 1, 32
-        bits = ctypes.c_void_p()
-        hbmp = gdi32.CreateDIBSection(mem, ctypes.byref(bmi), 0, ctypes.byref(bits), None, 0)
-        ctypes.memmove(bits, self._bytes, len(self._bytes))
-        old = gdi32.SelectObject(mem, hbmp)
-        bf = BLENDFUNCTION(0, 0, self.alpha, 1)  # AC_SRC_OVER, AC_SRC_ALPHA
-        user32.UpdateLayeredWindow(self.hwnd, screen, ctypes.byref(W.POINT(self.x, self.y)),
-                                   ctypes.byref(W.SIZE(self.w, self.h)), mem, ctypes.byref(W.POINT(0, 0)), 0,
-                                   ctypes.byref(bf), 2)  # ULW_ALPHA
-        gdi32.SelectObject(mem, old)
-        gdi32.DeleteObject(hbmp)
-        gdi32.DeleteDC(mem)
-        user32.ReleaseDC(None, screen)
+        frame = (self.x, self.y, self.alpha)
+        if self._submitted != frame:
+            mem = self._image_dc()
+            if not mem:
+                return
+            bf = BLENDFUNCTION(0, 0, self.alpha, 1)
+            if not user32.UpdateLayeredWindow(self.hwnd, None, ctypes.byref(W.POINT(self.x, self.y)),
+                                             ctypes.byref(W.SIZE(self.w, self.h)), mem,
+                                             ctypes.byref(W.POINT(0, 0)), 0, ctypes.byref(bf), 2):
+                return
+            self._submitted = frame
         if not self.visible:
             user32.ShowWindow(self.hwnd, 4)  # SW_SHOWNOACTIVATE
             self.visible = True
@@ -456,6 +511,7 @@ class Layered:
         return self.visible and self.x <= sx < self.x + self.w and self.y <= sy < self.y + self.h
 
     def destroy(self):
+        self._free_surface()
         _windows.pop(self.hwnd, None)
         user32.DestroyWindow(self.hwnd)
 
@@ -484,10 +540,11 @@ class UIThread:
     """Crea las ventanas layered en un hilo propio con su bucle de mensajes.
     (Si las maneja el bucle de tkinter, Python 3.13 aborta: el callback corre sin el GIL.)"""
 
-    def __init__(self, specs, on_outside=None):
+    def __init__(self, specs, on_outside=None, on_coord=None):
         import threading
         self.windows = []
         self.on_outside = on_outside
+        self.on_coord = on_coord
         self.hook = None
         self.hook_installs = self.hook_removals = 0
         self._hook_ref = HOOKPROC(self._mouse_hook)  # referencia viva hasta terminar el hilo
@@ -497,8 +554,8 @@ class UIThread:
         self._ready.wait(5)
 
     def _run(self, specs):
-        for on_event, clickthrough in specs:
-            self.windows.append(Layered(on_event, clickthrough))
+        for i, (on_event, clickthrough) in enumerate(specs):
+            self.windows.append(Layered(on_event, clickthrough, self.on_coord if i == 0 else None))
         self.windows[0]._control = self._control
         self._ready.set()
         msg = W.MSG()

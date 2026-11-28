@@ -1,7 +1,10 @@
 """Indicadores de roles y actividad del Coordinador."""
-from PIL import Image
+from functools import partial
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 from . import coordinator as coord, ui
+
+ACCOUNT_PAD = 5
 
 
 def _icon(c, role, x, y, s, color):
@@ -60,34 +63,96 @@ def _flow(c, x, y, width, h, state, t, phase):
 
 def attach_pill(base, t, u, state, layout, phase=None):
     h = base.height if layout == 'horizontal' else max(24, round(32*u))
-    w = max(round(112*u), h*3) if layout == 'horizontal' else base.width
+    w = max(round(29*u), h) if layout == 'horizontal' else base.width
     c = ui.Canvas(w, h)
-    c.rrect(0, 0, w-1, h-1, min(6*u, h/2), fill=t['pill_bg'], outline=t['pill_border'])
-    if layout == 'horizontal':
-        c.d.line(c.box(1, h*.22, 1, h*.78), fill=t['sub'], width=1)
-    else:
+    transparent = t['name'] == 'win11'
+    bg = t['pill_bg'] if layout == 'horizontal' else t['panel_bg']
+    if not transparent:
+        bg = (*bg[:3], 255)
+    c.rrect(0, 0, w-1, h-1, min(6*u, h/2), fill=bg, outline=t['pill_border'])
+    if layout != 'horizontal':
         c.d.line(c.box(w*.1, 1, w*.9, 1), fill=t['sub'], width=1)
-    _flow(c, 5*u, h*.46, w-10*u, min(h, 36*u), state, t, phase)
+    thinker, executor = state.pair
+    size = min(h*.55, 21*u)
+    cx, cy = w*.5, h*.47
+    foreground = t['text'] if state.installed and state.mode != 'off' or state.active else t['sub']
+    back, front = ui.Canvas(w, h), ui.Canvas(w, h)
+    _provider(back, executor, cx+size*.25, cy-size*.16, size, t, t['sub'], None)
+    _provider(front, thinker, cx-size*.23, cy+size*.12, size, t, foreground, None)
+    mask = front.img.getchannel('A').filter(ImageFilter.MaxFilter(2*max(1, round(u*c.SS))+1))
+    back.img.putalpha(ImageChops.multiply(back.img.getchannel('A'), ImageChops.invert(mask)))
+    c.img.alpha_composite(back.img)
+    if not transparent:
+        c.img.paste(bg, (0, 0, *c.img.size), mask)
+    c.img.alpha_composite(front.img)
+    c.d = ImageDraw.Draw(c.img, 'RGBA')
     dot = (0, 100, 205, 255) if t['light'] else (101, 184, 255, 255)
+    rx, ry = cx+size*.46, cy+size*.45
     if state.installed and state.mode == 'auto':
-        c.circle(w/2, h*.82, max(1.5, 1.7*u), outline=dot, width=max(.65, .75*u))
+        c.circle(rx, ry, max(1.25, 1.45*u), outline=dot, width=max(.65, .75*u))
     else:
         color = dot if state.installed and state.mode == 'on' else t['faint']
-        c.circle(w/2, h*.82, max(1.5, 1.7*u), fill=color)
+        c.circle(rx, ry, max(1.25, 1.45*u), fill=color)
     side = c.image()
     size = (base.width+w, h) if layout == 'horizontal' else (w, base.height+h)
     offset = (base.width, 0) if layout == 'horizontal' else (0, base.height)
     combined = Image.new('RGBA', size)
     combined.alpha_composite(base)
     combined.alpha_composite(side, offset)
-    return combined, (*offset, size[0], size[1])
+    if layout == 'horizontal':
+        logos = ImageChops.lighter(back.img.getchannel('A'), front.img.getchannel('A'))
+        logo_box = logos.getbbox()
+        ring_right = base.width-(ACCOUNT_PAD+1+t['ring_w']/2)*u
+        logos_left = base.width+(logo_box[0]/c.SS if logo_box else w/2)
+        separator = round((ring_right+logos_left)/2)
+        ImageDraw.Draw(combined, 'RGBA').line((separator, round(h*.27), separator, round(h*.73)),
+                                               fill=t['faint'], width=1)
+    bounds = (*offset, size[0], size[1])
+    if state.active:
+        combined = activity_frame(combined, bounds, t['light'], phase)
+    return combined, bounds
+
+
+def activity_frame(base, bounds, light, phase):
+    """Borde azul de la corrida. Sólo toca unos píxeles de la píldora ya dibujada."""
+    result = base.copy()
+    x1, y1, x2, y2 = bounds
+    center = (x1+x2)//2
+    span = min(x2-x1-8, y2-y1-8)
+    left, right = center-span//2, center+span//2
+    blue = (0, 94, 202, 255) if light else (75, 166, 255, 255)
+    d = ImageDraw.Draw(result)
+    line_y = y2-3
+    d.line((left, line_y, right, line_y), fill=blue, width=2)
+    if phase is not None:
+        peak = (phase % 1)*1.6-.3
+        for x in range(left, right+1):
+            f = (x-left)/max(1, right-left)
+            gain = max(0, 1-abs(f-peak)/.28)
+            if gain:
+                d.line((x, line_y-1, x, line_y), fill=ui.blend(blue, (224, 243, 255, 255), gain))
+    return result
 
 
 SIDE_WIDTH = 250
 SIDE_MIN_H = 350
 
 
-def sidebar(c, t, u, x, y, h, state, hover, press, amount, hits, pending):
+def _side_button(c, box, hover, amount, *, u, t, accent, label, selected, enabled):
+    from .views import solid
+    x1, y1, x2, y2 = box
+    bg = t['panel_bg']
+    base = solid(bg, ui.with_alpha(accent, 44)) if selected else solid(bg, t['button'])
+    if enabled and hover:
+        base = solid(base, t['pill_hover'])
+    if enabled and amount:
+        base = ui.blend(base, solid(bg, ui.with_alpha(accent, 75)), amount)
+    c.rrect(*box, 6*u, fill=base)
+    c.text((x1+x2)/2, (y1+y2)/2, label, 10*u, 'semibold',
+           fill=accent if selected else t['text'] if enabled else t['sub'], anchor='mm')
+
+
+def sidebar(c, t, u, x, y, h, state, hover, press, amount, hits, pending, controls=None):
     from .views import solid
     x1, x2 = x+16*u, x+(SIDE_WIDTH-16)*u
     bg = t['panel_bg']
@@ -113,14 +178,11 @@ def sidebar(c, t, u, x, y, h, state, hover, press, amount, hits, pending):
     def button(key, label, bx, by, width, selected=False):
         box = bx, by, bx+width, by+26*u
         enabled = not pending and (state.installed or key == 'coord:settings')
-        base = solid(bg, ui.with_alpha(accent, 44)) if selected else solid(bg, t['button'])
-        if enabled and key == hover:
-            base = solid(base, t['pill_hover'])
-        if enabled and key == press:
-            base = ui.blend(base, solid(bg, ui.with_alpha(accent, 75)), amount)
-        c.rrect(*box, 6*u, fill=base)
-        c.text(bx+width/2, by+13*u, label, 10*u, 'semibold',
-               fill=accent if selected else t['text'] if enabled else muted, anchor='mm')
+        draw = partial(_side_button, u=u, t=t, accent=accent, label=label, selected=selected, enabled=enabled)
+        if controls is None:
+            draw(c, box, key == hover, amount if key == press else 0)
+        else:
+            controls[key] = (box, draw)
         if enabled:
             hits[key] = box
 

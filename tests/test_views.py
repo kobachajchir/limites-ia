@@ -8,6 +8,16 @@ if sys.platform == 'win32':
 
 @unittest.skipUnless(sys.platform == 'win32', 'Motor Win32')
 class ViewContracts(unittest.TestCase):
+    def test_reset_list_uses_only_known_future_windows(self):
+        rows = [
+            {'account': {'name': 'Claude'}, 'data': {
+                '5h': {'resets_at': 101}, 'week': {'resets_at': 300}}},
+            {'account': {'name': 'Codex'}, 'data': {
+                '5h': {'resets_at': 90}, 'week': {'resets_at': None}}},
+        ]
+        self.assertEqual(views.next_resets(rows, 100),
+                         [(101, 'Claude', '5 horas'), (300, 'Claude', 'Semanal')])
+
     def test_reset_next_day_is_unambiguous(self):
         now=dt.datetime(2026,11,28,23,30).timestamp()
         reset=dt.datetime(2026,11,29,1,30).timestamp()

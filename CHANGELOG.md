@@ -1,5 +1,12 @@
 # Historial de cambios
 
+## [3.3.0] - 2026-11-28
+
+- El panel reutiliza el fondo y actualiza sólo los píxeles del control al pasar el mouse o presionar. Los fades reutilizan el bitmap de Windows.
+- Logos del pensador y el ejecutor superpuestos, recorte transparente o del color del tema y separador centrado. Espacio uniforme entre anillos.
+- Avisos directos de la skill mediante un mensaje local de Windows. El CLI sigue normalmente con la app cerrada.
+- Píldora con contador de próximos reinicios y lista flotante por cuenta, ventana y vencimiento.
+
 ## [3.2.0] - 2026-11-28
 
 - Integración con la skill Coordinador. Permite elegir los roles y cambiar el modo global desde Límites IA.

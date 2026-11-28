@@ -5,8 +5,9 @@ import os
 import subprocess
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
+from . import coord_signal
 
 AGENTS = {'claude': 'Claude Code', 'codex': 'Codex', 'antigravity': 'Antigravity',
           'gemini-cli': 'Gemini CLI'}
@@ -26,6 +27,13 @@ class Run:
 
 
 @dataclass(frozen=True)
+class Notice:
+    run: Run
+    pid: int | None
+    time: float
+
+
+@dataclass(frozen=True)
 class State:
     installed: bool = False
     mode: str = 'auto'
@@ -35,6 +43,7 @@ class State:
     runs: tuple[Run, ...] = ()
     active: int = 0
     error: bool = False
+    running_ids: frozenset[str] = frozenset()
 
     @property
     def pair(self):
@@ -91,6 +100,58 @@ def _process_alive(pid):
         kernel.CloseHandle(handle)
 
 
+def decode_notice(payload):
+    try:
+        event = json.loads(payload)
+        if not isinstance(event, dict):
+            return None
+        key, agent, role, status, project = (event.get(name) for name in
+                                             ('id', 'agent', 'role', 'status', 'project'))
+        if not all(isinstance(value, str) for value in (key, agent, role, status, project)):
+            return None
+        if (not key or len(key) > 64 or not all(c.isascii() and (c.isalnum() or c == '-') for c in key)
+                or agent not in AGENTS or role not in ('consult', 'execute')
+                or status not in coord_signal.EVENTS or len(project) > 120):
+            return None
+        stamp = float(event.get('time'))
+        if not -5 <= time.time()-stamp <= 300:
+            return None
+        pid = event.get('pid')
+        if status == 'running' and (type(pid) is not int or not 0 < pid < 2**32):
+            return None
+        return Notice(Run(key, agent, role, status, project), pid, stamp)
+    except (ValueError, TypeError, OverflowError):
+        return None
+
+
+def check_notice(notice, process_alive=_process_alive):
+    if notice.run.status == 'running' and process_alive(notice.pid) is not True:
+        return replace(notice, run=replace(notice.run, status='interrupted'))
+    return notice
+
+
+def merge_notices(state, notices):
+    if not notices:
+        return state
+    running = set(state.running_ids)
+    recent = {run.id: run for run in state.runs}
+    since = {}
+    for event in notices:
+        run = event.run
+        logged = recent.get(run.id)
+        if logged and logged.status in ('done', 'partial', 'failed', 'interrupted') and run.status in ('running', 'queued'):
+            continue
+        if run.status == 'running':
+            running.add(run.id)
+        else:
+            running.discard(run.id)
+        recent[run.id] = run
+        since[run.id] = event.time
+    ordered = sorted(recent.values(), key=lambda run: (run.status == 'running', since.get(run.id, 0)),
+                     reverse=True)
+    return replace(state, runs=tuple(ordered[:3]), active=len(running), running_ids=frozenset(running))
+
+
 def read_state(script, folders, config_path=None, process_alive=_process_alive):
     home = Path(os.environ.get('AGENT_COORD_HOME') or '~/.agent-coordinator').expanduser()
     config_path = config_path or home / 'config.json'
@@ -139,7 +200,7 @@ def read_state(script, folders, config_path=None, process_alive=_process_alive):
     return State(bool(script), known(mode, MODES, 'auto'),
                  known(thinker, AGENTS, 'claude'), known(executor, AGENTS, 'codex'),
                  len(folders), tuple(ordered[:3]), sum(run.status == 'running' for run in ordered),
-                 config_error)
+                 config_error, frozenset(run.id for run in ordered if run.status == 'running'))
 
 
 def change(script, mode=None, roles=None):

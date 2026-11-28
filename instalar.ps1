@@ -16,7 +16,7 @@ $target = [IO.Path]::GetFullPath($Destino)
 $source = [IO.Path]::GetFullPath($PSScriptRoot)
 if ($target -ne $source) {
     New-Item -ItemType Directory -Path $target -Force | Out-Null
-    foreach ($name in @('LimitesIA.pyw','limites_ia','conectar.py','codex-login.ps1','requirements.txt')) {
+    foreach ($name in @('LimitesIA.pyw','limites_ia','conectar.py','conectar_coordinador.py','codex-login.ps1','requirements.txt')) {
         Copy-Item -LiteralPath (Join-Path $source $name) -Destination $target -Recurse -Force
     }
 }

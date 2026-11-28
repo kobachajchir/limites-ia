@@ -4,7 +4,7 @@ Widget para **Windows 11** que reúne el margen de uso de varias cuentas de IA e
 
 ![Panel con datos de demostración](docs/panel-demo.png)
 
-**Versión 3.2.0.** Proyecto independiente, sin afiliación con OpenAI, Anthropic o Google.
+**Versión 3.3.0.** Proyecto independiente, sin afiliación con OpenAI, Anthropic o Google.
 
 ## Qué muestra
 
@@ -16,6 +16,7 @@ Widget para **Windows 11** que reúne el margen de uso de varias cuentas de IA e
 - Temas Windows 11, claro y oscuro; tamaño, opacidad, disposición y desenfoque configurables desde el menú de la bandeja.
 - Servidor MCP opcional para consultar límites desde los agentes.
 - Coordinador en la píldora y en un panel lateral, con selección de roles y seguimiento de corridas.
+- Contador de próximos reinicios. Hacé clic en el reloj de la píldora para ver cuenta, ventana y vencimiento.
 
 ## Requisitos e instalación
 
@@ -52,9 +53,17 @@ La hora corresponde a la zona horaria local de Windows, en formato 24 h. Ejemplo
 
 ## Coordinador
 
-La sección junto a los anillos muestra **quién piensa → quién ejecuta**. El punto azul sólido indica modo **Activo**, el círculo azul indica **A pedido** y el punto gris indica **Apagado** o skill ausente. Cuando el proceso de una corrida está activo, la flecha se vuelve azul y un brillo recorre la línea. Si Windows tiene desactivado el movimiento, la flecha queda azul fija.
+La sección junto a los anillos muestra dos logos superpuestos, con el **pensador al frente** y el **ejecutor detrás**. El punto azul sólido indica modo **Activo**, el círculo azul indica **A pedido** y el punto gris indica **Apagado** o skill ausente. Durante una corrida, el borde inferior se enciende y un brillo azul lo recorre. El movimiento reducido conserva un borde fijo.
 
-Hacé clic en la sección de la píldora o en la flecha del encabezado para abrir el panel lateral. En **Roles y carpetas…**, elegí dos agentes distintos y agregá las carpetas donde trabajás con la skill. Elegí la raíz del proyecto, la que contiene `.coord`. La lista distingue ejecución, espera de entrega, finalización e interrupciones. Muestra hasta tres corridas con prioridad para las activas. Las corridas iniciadas en otras carpetas aparecen al agregarlas.
+Hacé clic en los logos superpuestos o en la flecha del encabezado para abrir el panel lateral. En **Roles y carpetas…**, elegí dos agentes distintos y, si querés conservar acceso al historial, agregá la raíz de cada proyecto que contiene `.coord`. El lateral muestra hasta tres corridas con prioridad para las activas.
+
+Para recibir **avisos directos** desde el Coordinador instalado en esta PC, ejecutá una vez:
+
+```powershell
+py -3.13 .\conectar_coordinador.py
+```
+
+El comando conecta las copias de la skill encontradas y guarda el `coord.py` original como `coord.py.limites-ia.bak`. Usá `--coord` para indicar la ruta de otra copia. Cuando Límites IA está abierto, muestra los avisos incluso desde carpetas que no agregaste. Cuando está cerrado, el Coordinador sigue trabajando normalmente. La lectura de archivos `.coord` sigue disponible como respaldo.
 
 El panel usa el CLI de la skill para guardar roles y cambiar los modos globales:
 
@@ -69,6 +78,10 @@ El modo **Activo** puede agregar reglas globales en los agentes que tienen la sk
 La integración admite los agentes registrados en la skill actual, **Claude Code, Codex, Antigravity y Gemini CLI**. Para usar ChatGPT web como pensador, prepará el plan allí y pasalo al agente que va a ejecutarlo. El widget podrá observar esa ejecución si se inicia con la skill en una carpeta configurada. El navegador no expone una corrida de planificación a la skill. Cambiar roles no cambia la cuenta, el plan ni el workspace autenticado en cada agente.
 
 Límites IA busca la skill instalada en las carpetas de usuario de los agentes. Si la guardaste en otra ubicación, podés indicar el script con `LIMITES_IA_COORD_SCRIPT`. Para observar actividad el widget lee la configuración global, el estado local de los procesos y archivos de metadatos de las carpetas seleccionadas. No envía prompts ni abre sesiones por sí mismo.
+
+## Próximos reinicios
+
+El reloj con contador al lado del Coordinador reúne los reinicios informados por las cuentas, tanto de 5 horas como semanales. Al abrirlo, la lista ordena cada ventana por fecha y muestra la hora local. El contador incluye sólo ventanas con vencimiento futuro informado. El menú de bandeja también ofrece **Próximos reinicios**.
 
 ## Datos, conexiones y privacidad
 
