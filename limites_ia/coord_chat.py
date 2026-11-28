@@ -3,6 +3,7 @@ import json
 import os
 import queue
 import re
+import shutil
 import subprocess
 import threading
 import time
@@ -91,17 +92,34 @@ def uri(agent, session):
     return None
 
 
-def resume_command(agent, chat):
+def resume_argv(agent, chat):
     ident = session_id(chat.session) if agent == "antigravity" else uuid_id(chat.session)
     if not ident:
         return None
-    commands = {"codex": f"codex resume {ident}", "claude": f"claude --resume {ident}",
-                "antigravity": f"agy --conversation={ident}"}
-    command = commands.get(agent)
-    if command and chat.cwd:
+    return {"codex": ("codex", "resume", ident), "claude": ("claude", "--resume", ident),
+            "antigravity": ("agy", f"--conversation={ident}")}.get(agent)
+
+
+def resume_command(agent, chat):
+    argv = resume_argv(agent, chat)
+    if not argv:
+        return None
+    command = ' '.join(argv)
+    if chat.cwd:
         path = chat.cwd.replace("'", "''")
         command = f"Set-Location -LiteralPath '{path}'; if ($?) {{ {command} }}"
     return command
+
+
+def open_cli(agent, chat, fallback=None):
+    argv = resume_argv(agent, chat)
+    if not argv or not chat.cwd:
+        raise ValueError("La corrida todavía no tiene un proyecto y un chat reanudable.")
+    executable = shutil.which(argv[0]+'.exe') or shutil.which(argv[0]) or (fallback() if fallback else None)
+    if not executable:
+        raise FileNotFoundError(f"No se encontró {argv[0]} en esta PC.")
+    return subprocess.Popen((executable, *argv[1:]), cwd=chat.cwd,
+                            creationflags=getattr(subprocess, 'CREATE_NEW_CONSOLE', 0))
 
 
 def rename_codex(executable, cwd, ident, title, timeout=5):

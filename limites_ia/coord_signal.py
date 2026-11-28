@@ -59,6 +59,8 @@ def notify(meta, result=None, report=None):
             'id': meta.get('id'), 'agent': meta.get('agent'), 'role': meta.get('role'),
             'status': status, 'pid': meta.get('pid'), 'time': time.time(),
             'project': Path(meta.get('cwd') or '').name[:120],
+            **{key: meta[key] for key in ('parent', 'task_id', 'created')
+               if isinstance(meta.get(key), str) and len(meta[key]) <= 100},
             'chat': {key: meta[key] for key in ('cwd', 'title', 'session_id', 'origin_chat', 'sender')
                      if isinstance(meta.get(key), str) and len(meta[key]) <= 1024},
             'exchange': exchange_counts(meta, report),

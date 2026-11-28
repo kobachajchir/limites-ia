@@ -1,5 +1,10 @@
 # Historial de cambios
 
+## [3.3.9] - 2026-11-28
+
+- Una fila por tarea del Coordinador reúne los estados de consulta, ejecución y reintentos vinculados.
+- El detalle conserva cada intento y ofrece botones para retomar las sesiones de los agentes en sus CLI.
+
 ## [3.3.8] - 2026-11-28
 
 - Los iconos **Piensa** y **Ejecuta** abren la elección de modelo y razonamiento del agente mostrado.

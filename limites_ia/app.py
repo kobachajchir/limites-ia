@@ -532,46 +532,63 @@ class App:
         if self._mode_slide:
             self._mode_after = self.root.after(16, self._mode_frame)
 
-    def _show_coord_chat(self, run_id):
-        run = next((item for item in self.coord_state.runs if item.id == run_id), None)
-        if run is None:
+    def _show_coord_task(self, task_id):
+        task = next((item for item in self.coord_state.tasks if item.id == task_id), None)
+        if task is None:
             return
         if self.coord_dialog:
             self.coord_dialog.lift()
             return
         win = self.coord_dialog = tk.Toplevel(self.root)
-        win.title("Coordinador · Proyecto y chat")
+        win.title("Coordinador · Detalle de tarea")
         win.resizable(True, False)
         body = ttk.Frame(win, padding=16)
         body.pack(fill="both", expand=True)
         body.columnconfigure(0, weight=1)
-        chat = run.chat
-        title = chat.title or coord_chat.topic_title(fallback=run.project)
-        agent = coordinator.AGENTS[run.agent]
-        origin = coordinator.AGENTS.get(chat.origin_agent, chat.origin_agent)
+        runs = {run.id: run for run in task.attempts}
+        latest = task.attempts[0]
+        title = task.title or coord_chat.topic_title(fallback=latest.project)
 
         def field(label, value, row):
             ttk.Label(body, text=label).grid(row=row, column=0, sticky="w", pady=(9, 1))
-            entry = ttk.Entry(body, width=65)
-            entry.insert(0, value)
-            entry.configure(state="readonly")
+            contents = tk.StringVar(win, value=value)
+            entry = ttk.Entry(body, width=65, textvariable=contents, state="readonly")
             entry.grid(row=row+1, column=0, sticky="ew")
+            return contents
 
-        field("Título", title, 0)
-        field("Proyecto · " + run.project, chat.cwd or "Ruta sin informar", 2)
-        field("Chat de origen" + (f" · {origin}" if origin else ""), chat.origin or "Sin ID informado", 4)
-        field("Chat de destino · " + agent, chat.session or "Sin ID informado", 6)
-        text = {
-            "codex": "Abrí el chat directamente en Codex o retomalo por ID desde la terminal.",
-            "claude": "En VS Code, abrí el proyecto de esta corrida antes de usar el enlace. También podés retomar desde la terminal.",
-            "antigravity": "Buscá el título con Ctrl+K en Antigravity. Desde el script de la skill, "
-                           f"usá chat {run.id} --sesion ID para vincular la conversación.",
-        }.get(run.agent, "Buscá el chat en el historial del proyecto.")
-        ttk.Label(body, text=text, wraplength=450, justify="left").grid(row=8, column=0, sticky="w", pady=(12, 10))
+        title_field = field("Título", title, 0)
+        project = field("Proyecto de la corrida seleccionada", "", 2)
+        list_frame = ttk.Frame(body)
+        list_frame.grid(row=4, column=0, sticky="ew", pady=(10, 2))
+        table = ttk.Treeview(list_frame, columns=('agent', 'role', 'status', 'id'), show='headings',
+                             selectmode='browse', height=min(4, len(runs)))
+        table.pack(side="left", fill="x", expand=True)
+        for name, label, width in (('agent', 'Agente', 111), ('role', 'Rol', 64),
+                                   ('status', 'Estado', 102), ('id', 'Corrida', 119)):
+            table.heading(name, text=label)
+            table.column(name, width=width)
+        if len(runs) > 4:
+            scroll = ttk.Scrollbar(list_frame, orient="vertical", command=table.yview)
+            table.configure(yscrollcommand=scroll.set)
+            scroll.pack(side="right", fill="y")
+        for run in runs.values():
+            table.insert('', 'end', iid=run.id, values=(coordinator.AGENTS[run.agent],
+                         'Piensa' if run.role == 'consult' else 'Ejecuta', coordinator.STATES[run.status], run.id))
+        table.selection_set(latest.id)
+        table.focus(latest.id)
+        origin = field("Chat de origen", "", 5)
+        session = field("Chat de destino", "", 7)
+        shortcuts = ttk.Frame(body)
+        shortcuts.grid(row=9, column=0, sticky="w", pady=(12, 0))
         actions = ttk.Frame(body)
-        actions.grid(row=9, column=0, sticky="w")
+        actions.grid(row=10, column=0, sticky="w", pady=(6, 0))
         feedback = tk.StringVar(win)
-        ttk.Label(body, textvariable=feedback).grid(row=11, column=0, sticky="w", pady=(7, 0))
+        ttk.Label(body, textvariable=feedback, wraplength=460, justify="left").grid(
+            row=11, column=0, sticky="w", pady=(7, 0))
+
+        def selected():
+            items = table.selection()
+            return runs[items[0]] if items else latest
 
         def copy(value):
             win.clipboard_clear()
@@ -584,23 +601,67 @@ class App:
             except OSError:
                 feedback.set("No se pudo abrir Codex. Usá el comando para retomar desde la terminal.")
 
-        def action(parent, label, callback):
-            ttk.Button(parent, text=label, command=callback).pack(side="left", padx=(0, 6))
+        destinations = {}
+        for run in sorted(task.attempts, key=lambda item: item.role != 'consult'):
+            if run.chat.cwd and coord_chat.resume_argv(run.agent, run.chat):
+                destinations.setdefault(run.agent, run)
 
-        action(actions, "Copiar título", lambda: copy(title))
-        origin_link = coord_chat.uri(chat.origin_agent, chat.origin)
-        if origin_link:
-            action(actions, "Copiar enlace de origen", lambda: copy(origin_link))
-        destination = ttk.Frame(body)
-        destination.grid(row=10, column=0, sticky="w", pady=(6, 0))
-        link = coord_chat.uri(run.agent, chat.session)
-        if link and run.agent == "codex":
-            action(destination, "Abrir en Codex", lambda: open_codex(link))
-        if link and run.agent == "claude":
-            action(destination, "Copiar enlace de VS Code", lambda: copy(link))
-        command = coord_chat.resume_command(run.agent, chat)
-        if command:
-            action(destination, "Copiar comando para retomar", lambda: copy(command))
+        def open_in_cli(agent):
+            run = selected()
+            if run.agent != agent or not run.chat.cwd or not coord_chat.resume_argv(agent, run.chat):
+                run = destinations[agent]
+            try:
+                from .live import codex_exe
+                coord_chat.open_cli(agent, run.chat, fallback=codex_exe if agent == 'codex' else None)
+                feedback.set(f"Terminal abierta · {coordinator.AGENTS[agent]}")
+            except (OSError, ValueError) as exc:
+                feedback.set(str(exc))
+
+        for agent in destinations:
+            ttk.Button(shortcuts, text=f"Abrir {coordinator.AGENTS[agent]} CLI",
+                       command=lambda agent=agent: open_in_cli(agent)).pack(side="left", padx=(0, 6))
+
+        copy_title = ttk.Button(actions, text="Copiar título", command=lambda: copy(title_field.get()))
+        copy_title.pack(side="left", padx=(0, 6))
+        copy_command = ttk.Button(actions, text="Copiar comando para retomar")
+        copy_command.pack(side="left", padx=(0, 6))
+        ide_button = ttk.Button(actions)
+        ide_button.pack(side="left", padx=(0, 6))
+        origin_button = ttk.Button(body, text="Copiar enlace de origen")
+        origin_button.grid(row=12, column=0, sticky="w", pady=(6, 0))
+
+        def show_attempt(_event=None):
+            run = selected()
+            chat = run.chat
+            project.set(chat.cwd or run.project)
+            origin.set(chat.origin or "Sin ID informado")
+            session.set(chat.session or "Sin ID informado")
+            command = coord_chat.resume_command(run.agent, chat)
+            copy_command.configure(command=lambda: copy(command), state="normal" if command else "disabled")
+            link = coord_chat.uri(run.agent, chat.session)
+            if link and run.agent == 'codex':
+                ide_button.configure(text="Abrir en Codex", command=lambda: open_codex(link))
+                ide_button.pack(side="left")
+            elif link and run.agent == 'claude':
+                ide_button.configure(text="Copiar enlace de VS Code", command=lambda: copy(link))
+                ide_button.pack(side="left")
+            else:
+                ide_button.pack_forget()
+            origin_link = coord_chat.uri(chat.origin_agent, chat.origin)
+            origin_button.configure(command=lambda: copy(origin_link))
+            if origin_link:
+                origin_button.grid()
+            else:
+                origin_button.grid_remove()
+            if run.agent == 'claude' and link:
+                feedback.set('Para usar el enlace de VS Code, abrí primero el proyecto de la corrida.')
+            elif run.agent == 'antigravity' and not chat.session:
+                feedback.set(f'Vinculá el chat de Antigravity con coord chat {run.id} --sesion ID.')
+            else:
+                feedback.set('')
+
+        table.bind('<<TreeviewSelect>>', show_attempt)
+        show_attempt()
 
         def dismiss():
             self.coord_dialog = None
@@ -608,6 +669,7 @@ class App:
 
         win.protocol("WM_DELETE_WINDOW", dismiss)
         win.bind("<Escape>", lambda _event: dismiss())
+        win.attributes("-topmost", True)
         win.lift()
 
     def _coord_profile(self, role, agent):
@@ -794,8 +856,8 @@ class App:
             return "Guardando configuración…" if self.coord_pending else "Configurar roles y carpetas"
         if button == "coord:communication":
             return "Plegar comunicación" if self._comm_open else "Ver comunicación entre agentes"
-        if button and button.startswith("coord:run:"):
-            return "Ver el proyecto y el chat de esta corrida"
+        if button and button.startswith("coord:task:"):
+            return "Ver corridas, proyecto y chats de la tarea"
         if button and button.startswith("coord:profile:"):
             agent = button.rsplit(":", 1)[-1]
             return "Configurar modelo y razonamiento · " + coordinator.AGENTS[agent]
@@ -1132,8 +1194,8 @@ class App:
                 self._coord_settings()
             elif btn == "coord:communication":
                 self._toggle_communication()
-            elif btn and btn.startswith("coord:run:"):
-                self._show_coord_chat(btn.removeprefix("coord:run:"))
+            elif btn and btn.startswith("coord:task:"):
+                self._show_coord_task(btn.removeprefix("coord:task:"))
             elif btn and btn.startswith("coord:profile:"):
                 _, _, role, agent = btn.split(":")
                 self._coord_profile(role, agent)

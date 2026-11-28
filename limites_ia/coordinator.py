@@ -5,7 +5,10 @@ import os
 import subprocess
 import sys
 import time
+from collections import Counter
 from dataclasses import dataclass, replace
+from datetime import datetime
+from functools import cached_property
 from pathlib import Path
 from . import coord_chat, coord_models, coord_signal
 
@@ -43,6 +46,9 @@ class Run:
     project: str
     exchange: Exchange = Exchange()
     chat: coord_chat.Chat = coord_chat.Chat()
+    parent: str | None = None
+    task_id: str | None = None
+    created: float | None = None
 
 
 @dataclass(frozen=True)
@@ -50,6 +56,64 @@ class Notice:
     run: Run
     pid: int | None
     time: float
+
+
+@dataclass(frozen=True)
+class Task:
+    id: str
+    attempts: tuple[Run, ...]
+
+    @property
+    def title(self):
+        root = next((run.chat.title for run in self.attempts if run.id == self.id), None)
+        if root:
+            return root
+        return next((run.chat.title for run in self.attempts if run.chat.title), None)
+
+    @property
+    def status(self):
+        if any(run.status == 'running' for run in self.attempts):
+            return 'running'
+        return next((run.status for run in self.attempts if run.role == 'execute'), self.attempts[0].status)
+
+
+def _tasks(ordered):
+    runs = {run.id: run for run in ordered}
+    rank = {key: index for index, key in enumerate(runs)}
+    groups = {}
+    for run in runs.values():
+        current = run
+        seen = {run.id}
+        while not current.task_id and current.parent in runs and current.parent not in seen:
+            seen.add(current.parent)
+            current = runs[current.parent]
+        key = current.task_id or current.parent or current.id
+        groups.setdefault(key, []).append(run)
+
+    # Las corridas antiguas pueden tener un título compartido sin un enlace de parentesco.
+    candidates = {}
+    for key, members in groups.items():
+        roles = {run.role for run in members}
+        first = min(members, key=lambda run: run.created or float('inf'))
+        chat = first.chat
+        if len(roles) != 1 or not chat.cwd or not chat.title or not first.created:
+            continue
+        if chat.title == coord_chat.topic_title(cwd=chat.cwd):
+            continue
+        label = (os.path.normcase(os.path.normpath(chat.cwd)), chat.title.casefold())
+        candidates.setdefault(label, {}).setdefault(first.role, []).append((key, first.created))
+    for roles in candidates.values():
+        consult, execute = roles.get('consult', ()), roles.get('execute', ())
+        pairs = [(source, target) for source, started in consult for target, dispatched in execute
+                 if 0 <= dispatched - started <= 3600]
+        matches = Counter(key for pair in pairs for key in pair)
+        for source, target in pairs:
+            if matches[source] == matches[target] == 1:
+                groups[source].extend(groups.pop(target))
+
+    tasks = [Task(key, tuple(sorted(members, key=lambda run: (-(run.created or 0), rank[run.id]))))
+             for key, members in groups.items()]
+    return tuple(sorted(tasks, key=lambda task: min(rank[run.id] for run in task.attempts)))
 
 
 @dataclass(frozen=True)
@@ -68,6 +132,10 @@ class State:
 
     def profile(self, agent):
         return dict(self.profiles).get(agent, coord_models.Profile())
+
+    @cached_property
+    def tasks(self):
+        return _tasks(self.observed or self.runs)
 
     @property
     def pair(self):
@@ -145,7 +213,8 @@ def decode_notice(payload):
             return None
         chat = event.get('chat')
         chat = coord_chat.from_metadata(chat) if isinstance(chat, dict) else coord_chat.Chat()
-        return Notice(Run(key, agent, role, status, project, _exchange(event.get('exchange')), chat), pid, stamp)
+        run = Run(key, agent, role, status, project, _exchange(event.get('exchange')), chat, *_relation(event))
+        return Notice(run, pid, stamp)
     except (ValueError, TypeError, OverflowError):
         return None
 
@@ -154,6 +223,15 @@ def check_notice(notice, process_alive=_process_alive):
     if notice.run.status == 'running' and process_alive(notice.pid) is not True:
         return replace(notice, run=replace(notice.run, status='interrupted'))
     return notice
+
+
+def _relation(meta):
+    created = meta.get('created')
+    try:
+        created = datetime.fromisoformat(created).timestamp() if isinstance(created, str) else None
+    except (OSError, ValueError, OverflowError):
+        created = None
+    return coord_chat.session_id(meta.get('parent')), coord_chat.session_id(meta.get('task_id')), created
 
 
 def merge_notices(state, notices):
@@ -176,7 +254,9 @@ def merge_notices(state, notices):
                 measured.reply if measured.reply is not None else known.reply,
                 measured.tokens if measured.tokens is not None else known.tokens),
                 chat=coord_chat.Chat(*(getattr(run.chat, key) or getattr(logged.chat, key)
-                                       for key in ('cwd', 'title', 'session', 'origin', 'origin_agent'))))
+                                       for key in ('cwd', 'title', 'session', 'origin', 'origin_agent'))),
+                parent=run.parent or logged.parent, task_id=run.task_id or logged.task_id,
+                created=run.created or logged.created)
         if run.status == 'running':
             running.add(run.id)
         else:
@@ -257,7 +337,8 @@ def read_state(script, folders, config_path=None, process_alive=_process_alive):
                     submitted_status = status
                 counts = _exchange(coord_signal.exchange_counts(dict(meta, status=submitted_status), report))
                 chat = coord_chat.from_metadata(meta)
-                runs.append((changed, Run(path.parent.name, agent, role, status, project.name, counts, chat)))
+                runs.append((changed, Run(path.parent.name, agent, role, status, project.name, counts, chat,
+                                          *_relation(meta))))
         except OSError:
             continue
     ordered = [run for _, run in sorted(runs, key=lambda item: (item[1].status == 'running', item[0]),

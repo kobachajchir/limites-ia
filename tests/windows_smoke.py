@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from PIL import Image, ImageChops, ImageGrab
-from limites_ia import app, coord_models, coord_signal, coordinator, coord_views, core, ui, views
+from limites_ia import app, coord_chat, coord_models, coord_signal, coordinator, coord_views, core, ui, views
 
 # Evita que el IPC de prueba se cruce con el widget que usa la persona.
 coord_signal.WINDOW_TITLE += f'.test.{os.getpid()}'
@@ -234,8 +234,20 @@ def scenarios():
 
     chat_id = '00000000-0000-4000-8000-000000000001'
     origin_id = '00000000-0000-4000-8000-000000000002'
+    think_id = 'demo-think-01'
+    blocked_id = 'demo-exec-blocked'
     chat_meta = dict(agent='codex', role='execute', cwd=str(project.resolve()), title='Coordinador: Prueba',
-                     sender='claude', origin_chat=origin_id, session_id=chat_id)
+                     sender='claude', origin_chat=origin_id, session_id=chat_id,
+                     task_id=think_id, parent=blocked_id, created='2026-11-28T20:03:00')
+    for key, info in (
+        (think_id, dict(chat_meta, agent='claude', role='consult', status='done', parent=None,
+                        session_id=origin_id, created='2026-11-28T20:01:00')),
+        (blocked_id, dict(chat_meta, status='done', parent=think_id, created='2026-11-28T20:02:00')),
+    ):
+        folder = run_folder.parent / key
+        folder.mkdir(exist_ok=True)
+        (folder/'meta.json').write_text(json.dumps(info), encoding='utf-8')
+    (run_folder.parent/blocked_id/'report.json').write_text('{"status":"blocked"}', encoding='utf-8')
     meta.write_text(json.dumps(dict(chat_meta, status='running', pid=os.getpid())), encoding='utf-8')
     yield 1100
     state = a.coord_state
@@ -249,15 +261,33 @@ def scenarios():
     a.pill_event('click',(left+right)//2,(top+bottom)//2)
     yield 450
     check('Píldora abre el lateral', a.panel_open and a.coord_side and 'coord:settings' in a.panel_hits)
-    send(0x201, 'coord:run:demo-01'); send(0x202, 'coord:run:demo-01'); yield 180
-    check('Clic Win32 abre la ficha del proyecto y chats', a.coord_dialog is not None)
+    key = 'coord:task:'+think_id
+    check('Consulta, intento y reintento ocupan una sola fila',
+          {name for name in a.panel_hits if name.startswith('coord:task:')} == {key})
+    send(0x201, key); send(0x202, key); yield 180
+    check('Clic Win32 abre el detalle de la tarea', a.coord_dialog is not None)
     body = a.coord_dialog.winfo_children()[0]
     fields = {child.get() for child in body.winfo_children() if child.winfo_class() == 'TEntry'}
     check('Ficha muestra título, proyecto y ambos IDs',
           {'Coordinador: Prueba', str(project.resolve()), chat_id, origin_id} <= fields)
     actions = {button.cget('text'): button for frame in body.winfo_children() if frame.winfo_class() == 'TFrame'
                for button in frame.winfo_children() if button.winfo_class() == 'TButton'}
-    check('Oferta de reanudar en Codex o terminal', {'Abrir en Codex', 'Copiar comando para retomar'} <= actions.keys())
+    check('El detalle ofrece ambos CLI además del acceso al IDE',
+          {'Abrir en Codex', 'Abrir Claude Code CLI', 'Abrir Codex CLI', 'Copiar comando para retomar'} <= actions.keys())
+    table = next(child for frame in body.winfo_children() if frame.winfo_class() == 'TFrame'
+                 for child in frame.winfo_children() if child.winfo_class() == 'Treeview')
+    check('El detalle conserva el intento bloqueado', len(table.get_children()) == 3 and
+          table.set(blocked_id, 'status') == 'Bloqueada')
+    launched = []
+    old_open_cli = coord_chat.open_cli
+    coord_chat.open_cli = lambda agent, chat, **kw: launched.append((agent, chat.session, chat.cwd))
+    try:
+        actions['Abrir Claude Code CLI'].invoke()
+        actions['Abrir Codex CLI'].invoke()
+    finally:
+        coord_chat.open_cli = old_open_cli
+    check('Cada CLI recibe su conversación exacta y la carpeta del proyecto',
+          launched == [('claude', origin_id, str(project.resolve())), ('codex', chat_id, str(project.resolve()))])
     a.root.tk.call(a.coord_dialog.protocol('WM_DELETE_WINDOW'))
     send(0x201, coord_views.COMM_HEADER); send(0x202, coord_views.COMM_HEADER); yield 420
     check('Comunicación abre y completa el giro', a._comm_open and a._comm_progress == 1 and

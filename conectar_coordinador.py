@@ -178,6 +178,19 @@ MODEL_EDITS = (
      '    sp.add_argument("--effort", action="append", metavar="AGENTE=NIVEL")\n'),
 )
 
+TASK_ANCHOR = '        "title": title, "origin_chat": origin_id(origin_chat, whoami()),\n'
+TASK_FIELD = '        "task_id": task_id or (rid if not parent else None),\n'
+TASK_EDITS = (
+    ('            title=None, origin_chat=None):\n',
+     '            title=None, origin_chat=None, task_id=None):\n'),
+    (TASK_ANCHOR, TASK_ANCHOR + TASK_FIELD),
+    ('                  title=title, origin_chat=a.origin_chat, parent=prior.get("id"))\n',
+     '                  title=title, origin_chat=a.origin_chat, parent=prior.get("id"), task_id=prior.get("task_id"))\n'),
+    ('                  origin_chat=a.origin_chat)\n    if run is None:\n        return 0\n    set_meta',
+     '                  origin_chat=a.origin_chat, task_id=pm.get("task_id"))\n'
+     '    if run is None:\n        return 0\n    set_meta'),
+)
+
 
 def discover():
     home = Path.home()
@@ -204,7 +217,7 @@ def prepare(path):
             raise ValueError("No se encontró un punto estable para sincronizar los modos en %s." % path)
         edited = edited.replace(MODE_ANCHOR, MODE_ANCHOR + MODE_HOOK)
         edited = edited.replace('"activa" if rule_active(ag)', '"presente" if rule_active(ag)')
-    for marker, edits in ((CHAT_IMPORT, CHAT_EDITS), (MODEL_IMPORT, MODEL_EDITS)):
+    for marker, edits in ((CHAT_IMPORT, CHAT_EDITS), (MODEL_IMPORT, MODEL_EDITS), (TASK_FIELD, TASK_EDITS)):
         if marker not in edited:
             for before, after in edits:
                 if edited.count(before) != 1:

@@ -39,3 +39,12 @@ class ChatTests(unittest.TestCase):
         self.assertIsNone(coord_chat.uri('codex', bad))
         self.assertIsNone(coord_chat.resume_command('antigravity', coord_chat.Chat(session=bad)))
         self.assertIsNone(coord_chat.from_metadata({'cwd': 'relative', 'origin_chat': bad}).origin)
+
+    def test_open_cli_passes_only_resume_arguments_and_the_project(self):
+        project = str(Path.cwd() / "O'Brien [$x]")
+        chat = coord_chat.Chat(project, session=self.session)
+        with patch.object(coord_chat.shutil, 'which', return_value='claude.exe'), \
+             patch.object(coord_chat.subprocess, 'Popen') as launch:
+            coord_chat.open_cli('claude', chat)
+        self.assertEqual(launch.call_args.args, (('claude.exe', '--resume', self.session),))
+        self.assertEqual(launch.call_args.kwargs['cwd'], project)

@@ -228,7 +228,7 @@ MODE_HELP = {
 def communication_layout(state, expanded, stats=None):
     if stats is None:
         stats = coord.communication(state)
-    header = max(333, 324+max(0, len(state.runs)-1)*35)
+    header = max(333, 324+max(0, min(len(state.tasks), 3)-1)*35)
     body_height = 70+25*len(stats[2]) if stats[2] else 53
     height = header+38+(6+body_height if expanded else 0)
     return header, body_height, height
@@ -411,17 +411,18 @@ def sidebar(c, t, u, x, y, h, state, hover, press, amount, hits, pending, contro
     for i, line in enumerate(description):
         c.text(x1, y+(199+i*13)*u, c.fit(line, 10*u, 'regular', x2-x1), 10*u, fill=muted)
     button('coord:settings', 'Roles y carpetas…', x1, y+230*u, x2-x1)
-    activity = f'Corridas · {state.active} en curso' if state.active else 'Corridas recientes'
+    active_tasks = sum(task.status == 'running' for task in state.tasks)
+    activity = f'Tareas · {active_tasks} en curso' if active_tasks else 'Tareas recientes'
     c.text(x1, y+271*u, activity, 11*u, 'semibold', fill=accent if state.active else t['text'])
-    if not state.runs:
+    if not state.tasks:
         c.text(x1, y+294*u, 'No hay corridas en curso.', 10*u, fill=muted)
         if not state.folders:
             c.text(x1, y+310*u, 'Agregá carpetas para ver su historial.', 9.5*u, fill=muted)
-    for i, run in enumerate(state.runs):
+    for i, task in enumerate(state.tasks[:3]):
         row = y+(292+i*35)*u
-        key = 'coord:run:'+run.id
+        key = 'coord:task:'+task.id
         box = x1, row-10*u, x2, row+23*u
-        draw = partial(_run_row, u=u, t=t, accent=accent, run=run)
+        draw = partial(_task_row, u=u, t=t, accent=accent, task=task)
         hits[key] = box
         if controls is None:
             draw(c, box, key == hover, amount if key == press else 0)
@@ -444,17 +445,21 @@ def sidebar(c, t, u, x, y, h, state, hover, press, amount, hits, pending, contro
             controls[COMM_BODY] = (body, draw_body)
 
 
-def _run_row(c, box, hovered, pressed, *, u, t, accent, run):
+def _task_row(c, box, hovered, pressed, *, u, t, accent, task):
     from .views import solid
     x1, y1, x2, y2 = box
     if hovered or pressed:
         c.rrect(*box, 6*u, fill=solid(t['panel_bg'], t['card']))
     left, right = x1+5*u, x2-19*u
-    heading = ('Piensa · ' if run.role == 'consult' else 'Ejecuta · ') + coord.AGENTS[run.agent]
-    status = coord.STATES[run.status]
+    latest = task.attempts[0]
+    heading = task.title or latest.id
+    heading = heading.removeprefix('Coordinador: ')
+    status = coord.STATES[task.status]
     heading = c.fit(heading, 10*u, 'semibold', right-left-c.textlen(status, 9*u)-8*u)
     c.text(left, y1+10*u, heading, 10*u, 'semibold')
-    c.text(right, y1+10*u, status, 9*u, fill=accent if run.status == 'running' else t['sub'], anchor='rm')
-    detail = f'{run.chat.title or run.id} · {run.project}'
+    c.text(right, y1+10*u, status, 9*u, fill=accent if task.status == 'running' else t['sub'], anchor='rm')
+    roles = sorted(task.attempts, key=lambda run: run.role != 'consult')
+    agents = ' → '.join(dict.fromkeys(coord.AGENTS[run.agent] for run in roles))
+    detail = f'{agents} · {latest.project}'
     c.text(left, y1+25*u, c.fit(detail, 9*u, 'regular', right-left), 9*u, fill=t['sub'])
     c.text(x2-5*u, (y1+y2)/2, '›', 13*u, fill=t['sub'], anchor='rm')

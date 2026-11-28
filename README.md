@@ -4,7 +4,7 @@ Widget para **Windows 11** que reúne el margen de uso de varias cuentas de IA e
 
 ![Panel con datos de demostración](docs/panel-demo.png)
 
-**Versión 3.3.8.** Proyecto independiente, sin afiliación con OpenAI, Anthropic o Google.
+**Versión 3.3.9.** Proyecto independiente, sin afiliación con OpenAI, Anthropic o Google.
 
 ## Qué muestra
 
@@ -63,7 +63,7 @@ La sección junto a los anillos muestra dos logos del mismo tamaño visible. El 
 
 Hacé clic en los logos superpuestos o en la flecha del encabezado para abrir el panel lateral. En **Roles y carpetas…**, elegí los valores predeterminados de quién piensa y quién ejecuta. Las corridas en vivo llegan solas desde la skill. Para recuperar corridas anteriores, agregá la raíz de cada proyecto que contiene `.coord`. El plan y la orden de la skill siguen eligiendo el directorio de trabajo.
 
-Hacé clic en **Piensa** o **Ejecuta** para elegir el modelo y el nivel de razonamiento del agente que aparece en ese rol. **Predeterminado del agente** conserva las preferencias normales de su CLI. Codex usa el catálogo de modelos que guarda su cliente para la cuenta activa. Claude Code admite sus alias y también permite escribir un ID. Para el traspaso manual a Antigravity, elegí las preferencias guardadas en el selector del IDE antes de enviar el encargo. Gemini CLI permite elegir el modelo y su nivel se configura en ese cliente. Si actualizás desde una versión anterior, volvé a ejecutar `conectar_coordinador.py`.
+Hacé clic en **Piensa** o **Ejecuta** para elegir el modelo y el nivel de razonamiento del agente que aparece en ese rol. **Predeterminado del agente** conserva las preferencias normales de su CLI. Codex usa el catálogo de modelos que guarda su cliente para la cuenta activa. Claude Code admite sus alias y también permite escribir un ID. Para el traspaso manual a Antigravity, elegí las preferencias guardadas en el selector del IDE antes de enviar el encargo. Gemini CLI permite elegir el modelo y su nivel se configura en ese cliente.
 
 **Comunicación entre IAs**, debajo de las corridas, cuenta los mensajes registrados y muestra el porcentaje de palabras enviadas por cada agente. Los tokens informados son los totales de corrida e incluyen contexto y trabajo. El panel no calcula tokens exclusivos de comunicación ni costos de facturación. La lista abarca las corridas observadas durante la sesión y hasta 24 corridas recientes por carpeta seleccionada.
 
@@ -77,7 +77,9 @@ El comando conecta las copias de la skill encontradas y guarda el `coord.py` ori
 
 ### Ver y retomar el chat de una corrida
 
-En **Coordinador → Corridas recientes**, hacé clic en una fila. La ficha muestra la carpeta del proyecto, el título y los IDs de origen y de destino disponibles. Usá **Abrir en Codex** para saltar al chat de escritorio. Para Claude Code, abrí el proyecto y elegí el chat en el historial de sesiones de la extensión de VS Code. La ficha también ofrece el enlace y `claude --resume` con el ID exacto. Para Antigravity, pegá el traspaso en el chat del proyecto, poné el título que muestra la ficha y usá `Ctrl+K` para volver a encontrarlo.
+En **Coordinador → Tareas recientes**, cada fila reúne la consulta, la ejecución y los reintentos vinculados. Hacé clic para ver la lista de corridas y sus estados. Seleccioná una corrida para ver su proyecto y los IDs de origen y de destino. **Abrir Claude Code CLI** y **Abrir Codex CLI** retoman la sesión de cada agente en una terminal. La ficha también conserva el acceso al chat de escritorio de Codex, el enlace de VS Code de Claude y el comando para copiar cuando hay un ID disponible.
+
+`delegate --desde <id-de-corrida>` vincula la consulta con la ejecución y `continue` conserva ese vínculo. Para corridas antiguas, Límites IA agrupa una consulta y una ejecución cuando hay una sola coincidencia del mismo título y proyecto dentro de una hora. Para Antigravity, podés buscar la conversación por título con `Ctrl+K` y vincular su ID desde el CLI de la skill. Si actualizás desde una versión anterior, volvé a ejecutar `conectar_coordinador.py` para activar estos vínculos en todas las copias de la skill.
 
 Pasá el mismo `--tema` a `consult` y `delegate` para usar `Coordinador: <tema>` en ambos chats. `delegate --desde <id-de-corrida>` hereda el título de la consulta y `continue` conserva el tema de la sesión. Si tu IDE muestra un ID de origen y no lo pasa al CLI, agregá `--chat-origen <id>`. Desde el proyecto, `py -3.13 <ruta-a-coord.py> chat <id-de-corrida>` consulta los datos. Agregá `--sesion <id-del-chat>` para vincular el chat de Antigravity después del traspaso manual.
 
