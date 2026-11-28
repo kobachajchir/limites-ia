@@ -4,7 +4,7 @@ Widget para **Windows 11** que reúne el margen de uso de varias cuentas de IA e
 
 ![Panel con datos de demostración](docs/panel-demo.png)
 
-**Versión 3.3.0.** Proyecto independiente, sin afiliación con OpenAI, Anthropic o Google.
+**Versión 3.3.1.** Proyecto independiente, sin afiliación con OpenAI, Anthropic o Google.
 
 ## Qué muestra
 
@@ -48,6 +48,9 @@ Hacé clic en la píldora o en el icono de bandeja para abrir el panel. El menú
 **Desenfoque del panel (Windows 11):** desactivado, suave (8 px), medio (16 px, predeterminado) o intenso (24 px). Se persiste como `blur_radius` en `config.json` (0–32). El efecto utiliza una **instantánea del fondo al abrir**, desenfocada con Pillow y conservada sólo en RAM. El fondo no se actualiza en vivo, no se guarda ni se transmite. No es Acrylic/Mica nativo. Claro y oscuro no utilizan esa captura. El menú de opacidad también afecta el texto.
 
 Los botones responden al presionar y vuelven a su estado normal en 120 ms. El panel usa fade y desplazamiento de 190 ms. Si Windows desactiva las animaciones de interfaz, conserva el fade y la respuesta de color sin desplazamiento ni contracción.
+
+Dejá el mouse sobre un botón para ver su acción y su estado. En el encabezado, la
+flecha izquierda abre el lateral del Coordinador y la flecha derecha lo pliega.
 
 La hora corresponde a la zona horaria local de Windows, en formato 24 h. Ejemplo: `2h 00m · 20:30`; un reinicio futuro muestra `3d 0h · 01/12 18:30`. Cuando el proveedor no informa un reinicio, se mantiene `sin uso` o `7 d móvil`: no se inventa una hora.
 

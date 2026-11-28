@@ -1,5 +1,10 @@
 # Historial de cambios
 
+## [3.3.1] - 2026-11-28
+
+- Tooltips del panel con el estado de actualización, el modo del Coordinador y la acción disponible.
+- Flecha hacia la izquierda para abrir el lateral del Coordinador y hacia la derecha para plegarlo.
+
 ## [3.3.0] - 2026-11-28
 
 - El panel reutiliza el fondo y actualiza sólo los píxeles del control al pasar el mouse o presionar. Los fades reutilizan el bitmap de Windows.

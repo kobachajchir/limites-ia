@@ -391,7 +391,7 @@ def panel(rows, t, u, now, last_refresh, hover_btn=None, press_btn=None, press_a
     bx = m + W_ - p
     buttons = [("close", "close"), ("settings", "gear"), ("refresh", "refresh")]
     if coord_button:
-        buttons.append(("coord:panel", "coord"))
+        buttons.append(("coord:panel", "coord_close" if coord_state is not None else "coord_open"))
     for name, glyph in buttons:
         bw = 30 * u
         b = (bx - bw, y0 + 15 * u, bx, y0 + 15 * u + bw)
@@ -466,11 +466,13 @@ def _glyph(c, kind, cx, cy, s, color):
         c.circle(cx, cy, h*.84, outline=color, width=max(.8, s*.09))
         c.d.line(c.box(cx, cy-h*.55, cx, cy), fill=color, width=w)
         c.d.line(c.box(cx, cy, cx+h*.36, cy+h*.22), fill=color, width=w)
-    elif kind == "coord":
-        c.circle(cx-h*.7, cy, h*.24, fill=color)
-        c.d.line(c.box(cx-h*.22, cy, cx+h*.76, cy), fill=color, width=w)
-        for offset in (-h*.37, h*.37):
-            c.d.line(c.box(cx+h*.32, cy+offset, cx+h*.76, cy), fill=color, width=w)
+    elif kind in ("coord_open", "coord_close"):
+        direction = -1 if kind == "coord_open" else 1
+        tip = cx+direction*h*.76
+        elbow = cx+direction*h*.15
+        c.d.line(c.box(cx-direction*h*.76, cy, tip, cy), fill=color, width=w)
+        for offset in (-h*.54, h*.54):
+            c.d.line(c.box(elbow, cy+offset, tip, cy), fill=color, width=w)
     elif kind == "close":
         c.d.line(c.box(cx - h * 0.7, cy - h * 0.7, cx + h * 0.7, cy + h * 0.7), fill=color, width=w)
         c.d.line(c.box(cx - h * 0.7, cy + h * 0.7, cx + h * 0.7, cy - h * 0.7), fill=color, width=w)
@@ -492,6 +494,20 @@ def _glyph(c, kind, cx, cy, s, color):
 
 
 # ====================================================================== tooltip
+def button_tip(text, t, u):
+    margin, padding = 4*u, 9*u
+    font_px = 10.5*u
+    w = C(2, 2, t).textlen(text, font_px, "semibold") + 2*padding
+    h = 25*u
+    c = C(w+2*margin, h+2*margin, t)
+    c.shadow(margin, margin, margin+w, margin+h, 6*u, blur=3*u, alpha=t["shadow"], dy=u)
+    background = (*t["panel_bg"][:3], 255)
+    c.rrect(margin, margin, margin+w, margin+h, 6*u, fill=background,
+            outline=solid(background, t["track"]))
+    c.text(margin+padding, margin+h/2, text, font_px, "semibold")
+    return c.image(), margin
+
+
 def tip(row, t, u, now):
     m = 12 * u
     p = 12 * u

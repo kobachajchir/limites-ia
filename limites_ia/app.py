@@ -17,6 +17,7 @@ from . import coordinator, coord_views, core, ui, views, winshell
 from .widget import CalibrateDialog, ManualDialog, Settings, single_instance
 
 ANIM_MS = 190
+BUTTON_TIP_MS = 400
 
 
 class App:
@@ -30,6 +31,7 @@ class App:
         self.cfg = core.load_config()
         self.rows = []
         self.last_refresh = None
+        self._refresh_jobs = 0
         self.q = queue.Queue()
         self.style = self.cfg.get("style", "win11")
         self.layout = self.cfg.get("layout", "horizontal")
@@ -59,6 +61,9 @@ class App:
         self.panel_m = 0
         self._panel_controls = None
         self._panel_hot = set()
+        self._panel_tip_after = None
+        self._panel_tip_button = None
+        self._panel_tip_key = None
         self.coord_script = coordinator.find_script()
         self.coord_state = coordinator.State(installed=bool(self.coord_script))
         self.coord_hit = None
@@ -78,9 +83,10 @@ class App:
         # ventanas en su propio hilo; sus eventos llegan por la cola
         self.uit = ui.UIThread([(lambda k, x, y: self.q.put(("pill", (k, x, y))), False),
                                 (lambda k, x, y: self.q.put(("panel", (k, x, y))), False),
-                                (None, True)], on_outside=lambda x, y: self.q.put(("outside", (x, y))),
+                                (None, True), (None, True)],
+                               on_outside=lambda x, y: self.q.put(("outside", (x, y))),
                                on_coord=lambda data: self.q.put(("coord_notice", data)))
-        self.pill, self.panel, self.tipw = self.uit.windows
+        self.pill, self.panel, self.tipw, self.panel_tipw = self.uit.windows
         self.pill.drag_threshold = int((12 if self.dock else 5) * self.dpi)
 
         self.icon_path = os.path.join(core.CONFIG_DIR, "tray.ico")
@@ -117,12 +123,16 @@ class App:
     # ------------------------------------------------------------------ datos
     def refresh(self):
         cfg = self.cfg
+        self._refresh_jobs += 1
+        if self.panel_tipw.visible:
+            self._show_panel_tip()
 
         def work():
             try:
                 self.q.put(("rows", core.collect(cfg)))
             except Exception as e:
                 print("error:", e, file=sys.stderr)
+                self.q.put(("refresh_failed", None))
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -159,6 +169,7 @@ class App:
                     if self.panel_open and not self.anim:
                         self.render_panel()
                 elif kind == "rows":
+                    self._refresh_jobs = max(0, self._refresh_jobs-1)
                     self.rows = val
                     self.last_refresh = time.time()
                     self.render_pill()
@@ -168,6 +179,10 @@ class App:
                         self.update_tray()
                     except Exception as e:
                         print("bandeja:", e, file=sys.stderr)
+                elif kind == "refresh_failed":
+                    self._refresh_jobs = max(0, self._refresh_jobs-1)
+                    if self.panel_tipw.visible:
+                        self._show_panel_tip()
         except queue.Empty:
             pass
         self.root.after(16, self.poll)
@@ -483,6 +498,72 @@ class App:
     def hide_tip(self):
         self.tipw.hide()
 
+    def _panel_button_label(self, button):
+        if button == "close":
+            return "Cerrar próximos reinicios" if self.reset_panel else "Cerrar panel de límites"
+        if button == "refresh":
+            return "Actualizando límites…" if self._refresh_jobs else "Actualizar límites"
+        if button == "settings":
+            return "Configurar cuentas"
+        if button == "coord:panel":
+            return "Plegar Coordinador" if self.coord_side else "Abrir lateral del Coordinador"
+        if button == "coord:settings":
+            return "Guardando configuración…" if self.coord_pending else "Configurar roles y carpetas"
+        if button and button.startswith("coord:"):
+            if not self.coord_state.installed:
+                return "Instalá la skill Coordinador para cambiar el modo"
+            if self.coord_pending:
+                return "Guardando el modo del Coordinador…"
+            mode = button.split(":", 1)[1]
+            if mode == self.coord_state.mode:
+                return f"Modo actual: {coordinator.MODES[mode]}"
+            return {"off": "Apagar el Coordinador", "auto": "Coordinar sólo cuando lo pidas",
+                    "on": "Activar el Coordinador automáticamente"}.get(mode)
+        return None
+
+    def _hide_panel_tip(self):
+        if self._panel_tip_after is not None:
+            self.root.after_cancel(self._panel_tip_after)
+            self._panel_tip_after = None
+        self._panel_tip_button = self._panel_tip_key = None
+        self.panel_tipw.hide()
+
+    def _hover_panel_tip(self, x, y):
+        controls = self._panel_controls
+        button = next((name for name, (box, _) in controls.buttons.items()
+                       if self._hit_rect(box, x, y)), None) if controls else None
+        if button == self._panel_tip_button:
+            return
+        self._hide_panel_tip()
+        if button:
+            self._panel_tip_button = button
+            self._panel_tip_after = self.root.after(BUTTON_TIP_MS, self._show_panel_tip)
+
+    def _show_panel_tip(self):
+        self._panel_tip_after = None
+        controls = self._panel_controls
+        button = self._panel_tip_button
+        if not self.panel_open or self.anim or not controls or button not in controls.buttons:
+            self._hide_panel_tip()
+            return
+        label = self._panel_button_label(button)
+        if not label:
+            self._hide_panel_tip()
+            return
+        x1, y1, x2, y2 = controls.buttons[button][0]
+        key = button, label, x1, y1, x2, y2, self.panel.x, self.panel.y, self.panel_u, id(self.t)
+        if key == self._panel_tip_key:
+            return
+        img, margin = views.button_tip(label, self.t, self.panel_u)
+        width, height = self.screen()
+        gap = 6*self.dpi
+        x = self.panel.x+(x1+x2-img.width)/2
+        y = self.panel.y+y2+gap-margin
+        if y+img.height > height:
+            y = self.panel.y+y1-gap-img.height+margin
+        self.panel_tipw.show(img, max(0, min(x, width-img.width)), max(0, y), 255)
+        self._panel_tip_key = key
+
     # ------------------------------------------------------------------ panel
     def _panel_geometry(self, row_count):
         if self.reset_panel:
@@ -518,6 +599,8 @@ class App:
         self._panel_hot.clear()
         self.panel.set_image(self._panel_controls.normal)
         self._paint_panel_controls(present, x, y)
+        if self.panel_tipw.visible:
+            self._show_panel_tip()
         return x, y
 
     def _paint_panel_controls(self, present=True, x=None, y=None):
@@ -572,6 +655,7 @@ class App:
         if not self.panel_open:
             return
         self.panel_open = False
+        self._hide_panel_tip()
         self._panel_controls = None
         self.hover_btn = self.press_btn = self._press_origin = None
         self.uit.watch_outside(False)
@@ -645,6 +729,7 @@ class App:
             if x1 <= x <= x2 and y1 <= y <= y2:
                 btn = name
         if kind == 'down':
+            self._hide_panel_tip()
             self._press_origin = btn
             if btn is not None:
                 self._button_feedback(btn, 1.0)
@@ -654,11 +739,13 @@ class App:
             if kind == 'cancel':
                 self._press_origin = None
         elif kind == "move":
+            self._hover_panel_tip(x, y)
             if btn != self.hover_btn:
                 self.hover_btn = btn
                 if not self.anim:
                     self._paint_panel_controls()
         elif kind == "leave":
+            self._hide_panel_tip()
             if self.hover_btn:
                 self.hover_btn = None
                 if not self.anim:
@@ -681,6 +768,7 @@ class App:
                 if mode != self.coord_state.mode:
                     self._save_coord(mode=mode)
         elif kind == "rup":
+            self._hide_panel_tip()
             self.show_menu()
 
     def _button_feedback(self, btn, target):
@@ -867,6 +955,8 @@ class App:
                     self.panel.top()
                 if self.tipw.visible:
                     self.tipw.top()
+                if self.panel_tipw.visible:
+                    self.panel_tipw.top()
         except Exception:
             pass
         self.root.after(400, self.keep_top)

@@ -13,6 +13,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from PIL import Image, ImageChops, ImageGrab
 from limites_ia import app, coord_signal, coordinator, coord_views, core, ui, views
 
+# Evita que el IPC de prueba se cruce con el widget que usa la persona.
+coord_signal.WINDOW_TITLE += f'.test.{os.getpid()}'
+
 out = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(tempfile.mkdtemp(prefix='limites-test-'))
 out.mkdir(parents=True, exist_ok=True)
 os.environ["AGENT_COORD_HOME"] = str(out / "skill")
@@ -58,6 +61,10 @@ def send(msg, name='close', outside=False):
     x1,y1,x2,y2=a.panel_hits[name]
     x,y=(int((x1+x2)/2),int((y1+y2)/2)) if not outside else (-10,-10)
     ui.user32.PostMessageW(a.panel.hwnd,msg,1 if msg==0x201 else 0,((y&65535)<<16)|(x&65535))
+
+def hover(name):
+    x1, y1, x2, y2 = a._panel_controls.buttons[name][0]
+    a.panel_event('move', int((x1+x2)/2), int((y1+y2)/2))
 def outside():
     a.uit.outside_at(-30000,-30000)
 def scenarios():
@@ -122,6 +129,41 @@ def scenarios():
     check('Hooks balanceados', a.uit.hook is None and a.uit.hook_installs==a.uit.hook_removals,
           installed=a.uit.hook_installs, removed=a.uit.hook_removals)
 
+    a.coord_side = False
+    a.open_panel(); yield 300
+    hover('coord:panel'); yield app.BUTTON_TIP_MS+100
+    check('Tooltip del lateral plegado', a.panel_tipw.visible and
+          a._panel_tip_key[1] == 'Abrir lateral del Coordinador')
+    check('Flecha para abrir hacia la izquierda',
+          a._panel_controls.buttons['coord:panel'][1].keywords['glyph'] == 'coord_open')
+    send(0x201,'coord:panel'); send(0x202,'coord:panel'); yield 350
+    check('Clic pliega tooltip y abre lateral', a.coord_side and not a.panel_tipw.visible)
+    hover('coord:panel'); yield app.BUTTON_TIP_MS+100
+    check('Tooltip y flecha cambian con lateral abierto', a.panel_tipw.visible and
+          a._panel_tip_key[1] == 'Plegar Coordinador' and
+          a._panel_controls.buttons['coord:panel'][1].keywords['glyph'] == 'coord_close')
+    hover('coord:auto'); yield app.BUTTON_TIP_MS+100
+    check('Modo actual tiene tooltip contextual', a.panel_tipw.visible and
+          a._panel_tip_key[1] == 'Modo actual: A pedido')
+    a.coord_pending = True
+    a.render_panel()
+    check('Tooltip informa guardado aunque el control esté desactivado',
+          a.panel_tipw.visible and a._panel_tip_key[1] == 'Guardando el modo del Coordinador…' and
+          'coord:auto' not in a.panel_hits)
+    a.coord_pending = False
+    a.render_panel()
+    hover('refresh'); yield app.BUTTON_TIP_MS+100
+    check('Actualizar tiene tooltip', a.panel_tipw.visible and a._panel_tip_key[1] == 'Actualizar límites')
+    a._refresh_jobs = 1
+    a._show_panel_tip()
+    check('Tooltip indica actualización en curso', a._panel_tip_key[1] == 'Actualizando límites…')
+    a._refresh_jobs = 0
+    a.panel_event('leave',0,0)
+    check('Tooltip desaparece al salir', not a.panel_tipw.visible)
+    hover('close')
+    a.close_panel(instant=True); yield app.BUTTON_TIP_MS+100
+    check('El cierre cancela un tooltip pendiente', not a.panel_tipw.visible and a._panel_tip_after is None)
+
     meta.write_text(json.dumps(dict(agent='codex', role='execute', status='running', pid=os.getpid())))
     yield 1100
     state = a.coord_state
@@ -153,8 +195,10 @@ def scenarios():
     sender = Path(coord_signal.__file__).resolve()
     child = subprocess.run([sys.executable, '-c',
                             'import json,sys; sys.path.insert(0,sys.argv[1]); '
-                            'from coord_signal import notify; sys.exit(not notify(json.loads(sys.argv[2])))',
-                            str(sender.parent), json.dumps(sent)], capture_output=True, timeout=5)
+                            'import coord_signal; coord_signal.WINDOW_TITLE=sys.argv[3]; '
+                            'sys.exit(not coord_signal.notify(json.loads(sys.argv[2])))',
+                            str(sender.parent), json.dumps(sent), coord_signal.WINDOW_TITLE],
+                           capture_output=True, timeout=5)
     check('Notificación Win32 aceptada desde otro proceso', child.returncode == 0)
     yield 140
     check('Notificación directa sin carpeta seleccionada', a.coord_state.active == 1 and
@@ -174,6 +218,9 @@ def scenarios():
     yield 400
     check('Píldora de reinicios abre su propia vista', a.panel_open and a.reset_panel and
           set(a.panel_hits) == {'close'})
+    hover('close'); yield app.BUTTON_TIP_MS+100
+    check('Cerrar reinicios tiene su propio tooltip', a.panel_tipw.visible and
+          a._panel_tip_key[1] == 'Cerrar próximos reinicios')
     img, _, _, _ = views.reset_panel(a.resets, a.t, 1, a.motion)
     img.save(out/'reinicios-demo.png')
     a._pill_frame.save(out/'pildora-compacta.png')
