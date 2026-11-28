@@ -1,0 +1,47 @@
+"""Barra de estado de Claude Code para Límites IA.
+
+Claude Code le pasa por stdin un JSON con rate_limits.five_hour / seven_day (oficial).
+Este script guarda esos valores en %APPDATA%\\LimitesIA\\claude_rate_limits.json y
+muestra una línea corta. Se configura en ~/.claude/settings.json -> statusLine.
+"""
+import json
+import os
+import sys
+import time
+
+DIR = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~/.config"), "LimitesIA")
+OUT = os.path.join(DIR, "claude_rate_limits.json")
+
+
+def main():
+    raw = sys.stdin.buffer.read().decode("utf-8", "replace")
+    try:
+        data = json.loads(raw) if raw.strip() else {}
+    except ValueError:
+        data = {}
+    rl = data.get("rate_limits") or {}
+    parts = []
+    if rl.get("five_hour") or rl.get("seven_day"):
+        snap = {"ts": time.time(), "session_id": data.get("session_id")}
+        for k in ("five_hour", "seven_day", "spend_limit"):
+            if isinstance(rl.get(k), dict):
+                snap[k] = rl[k]
+        try:
+            os.makedirs(DIR, exist_ok=True)
+            tmp = OUT + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump(snap, fh)
+            os.replace(tmp, OUT)
+        except OSError:
+            pass
+        for k, label in (("five_hour", "5h"), ("seven_day", "sem")):
+            w = rl.get(k)
+            if isinstance(w, dict) and w.get("used_percentage") is not None:
+                parts.append("%s %d%% libre" % (label, round(100 - float(w["used_percentage"]))))
+    model = (data.get("model") or {}).get("display_name")
+    line = " · ".join(([model] if model else []) + parts) or "Límites IA"
+    sys.stdout.buffer.write(line.encode("utf-8"))
+
+
+if __name__ == "__main__":
+    main()

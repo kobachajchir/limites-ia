@@ -1,0 +1,26 @@
+# Historial de cambios
+
+## [3.1.0] - 2026-11-28
+
+### Corregido
+
+- Un evento `leave` tardío podía volver a mostrar el panel después de completar el cierre. `panel_event` y `render_panel` ahora respetan `panel_open`.
+- La animación tiene un único temporizador cancelable, reloj monotónico y transición desde el alfa/posición actuales al interrumpir el cierre.
+- Los renders de hover no restablecen alfa y posición durante una transición.
+- Soltar el botón fuera de su área o perder captura cancela la acción.
+
+### Agregado
+
+- Cierre animado por clic izquierdo o derecho fuera del panel y de la píldora, mediante `WH_MOUSE_LL` en `UIThread`.
+- Instalación y retiro del hook por mensajes de control; referencia persistente al callback y propagación por `CallNextHookEx`.
+- Protección de 400 ms ante el toggle de bandeja posterior al cierre externo.
+- Feedback de presión de botones, variante de movimiento reducido y altura adaptada a la pantalla.
+- Desenfoque configurable del fondo del panel Windows 11 mediante instantánea en RAM.
+- Hora local del reinicio y fecha cuando corresponde, junto a la cuenta regresiva.
+- README, instalador, matriz de compatibilidad, documentación técnica y pruebas reproducibles.
+
+## Base importada
+
+La instalación recibida se identificaba como v3 en la interfaz y como 2.0.0 en `__version__`.
+No se dispone del historial anterior; 3.1.0 es la primera versión bajo este control de versiones.
+Los lectores `core.py` y `live.py` se conservan sin cambios en esta versión.
