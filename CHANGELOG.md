@@ -1,5 +1,12 @@
 # Historial de cambios
 
+## [3.2.0] - 2026-11-28
+
+- Integración con la skill Coordinador. Permite elegir los roles y cambiar el modo global desde Límites IA.
+- Sección en la píldora para ver quién piensa y quién ejecuta, con brillo azul durante una corrida verificada.
+- Panel lateral con estados recientes y selector de carpetas de trabajo.
+- Soporte de movimiento reducido y seguimiento de corridas interrumpidas o en espera de entrega.
+
 ## [3.1.0] - 2026-11-28
 
 ### Corregido

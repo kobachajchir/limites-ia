@@ -18,3 +18,9 @@ en RAM y no la transmite ni la escribe en disco. Las capturas de pruebas usan da
 Para un problema de seguridad, evitá adjuntar secretos a un issue público. Contactá al
 mantenedor mediante un canal privado disponible en su perfil de GitHub. No hay SLA ni
 garantía de soporte; se mantiene la versión más reciente.
+
+Para mostrar la actividad del Coordinador, el widget lee el estado de la corrida y
+del agente en las carpetas seleccionadas. Usa el resultado del reporte cuando hace falta
+distinguir éxito, fallo y entrega parcial. Conservá los archivos completos de `.coord`,
+prompts y logs fuera del repositorio. Los cambios de modo ejecutan el CLI de la skill instalada
+y pueden modificar las reglas globales de los agentes.

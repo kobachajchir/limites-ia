@@ -4,7 +4,7 @@ Widget para **Windows 11** que reúne el margen de uso de varias cuentas de IA e
 
 ![Panel con datos de demostración](docs/panel-demo.png)
 
-**Versión 3.1.0 · 28 de noviembre de 2026.** Proyecto independiente, sin afiliación con OpenAI, Anthropic o Google.
+**Versión 3.2.0.** Proyecto independiente, sin afiliación con OpenAI, Anthropic o Google.
 
 ## Qué muestra
 
@@ -15,6 +15,7 @@ Widget para **Windows 11** que reúne el margen de uso de varias cuentas de IA e
 - Panel con apertura y cierre animados, botones con feedback de presión y cierre por ✕, píldora o clic afuera.
 - Temas Windows 11, claro y oscuro; tamaño, opacidad, disposición y desenfoque configurables desde el menú de la bandeja.
 - Servidor MCP opcional para consultar límites desde los agentes.
+- Coordinador en la píldora y en un panel lateral, con selección de roles y seguimiento de corridas.
 
 ## Requisitos e instalación
 
@@ -48,6 +49,26 @@ Hacé clic en la píldora o en el icono de bandeja para abrir el panel. El menú
 Los botones responden al presionar y vuelven a su estado normal en 120 ms. El panel usa fade y desplazamiento de 190 ms. Si Windows desactiva las animaciones de interfaz, conserva el fade y la respuesta de color sin desplazamiento ni contracción.
 
 La hora corresponde a la zona horaria local de Windows, en formato 24 h. Ejemplo: `2h 00m · 20:30`; un reinicio futuro muestra `3d 0h · 01/12 18:30`. Cuando el proveedor no informa un reinicio, se mantiene `sin uso` o `7 d móvil`: no se inventa una hora.
+
+## Coordinador
+
+La sección junto a los anillos muestra **quién piensa → quién ejecuta**. El punto azul sólido indica modo **Activo**, el círculo azul indica **A pedido** y el punto gris indica **Apagado** o skill ausente. Cuando el proceso de una corrida está activo, la flecha se vuelve azul y un brillo recorre la línea. Si Windows tiene desactivado el movimiento, la flecha queda azul fija.
+
+Hacé clic en la sección de la píldora o en la flecha del encabezado para abrir el panel lateral. En **Roles y carpetas…**, elegí dos agentes distintos y agregá las carpetas donde trabajás con la skill. Elegí la raíz del proyecto, la que contiene `.coord`. La lista distingue ejecución, espera de entrega, finalización e interrupciones. Muestra hasta tres corridas con prioridad para las activas. Las corridas iniciadas en otras carpetas aparecen al agregarlas.
+
+El panel usa el CLI de la skill para guardar roles y cambiar los modos globales:
+
+| Modo | Cuándo se coordina |
+| --- | --- |
+| Apagado | Deshabilita nuevas delegaciones según la política de la skill. |
+| A pedido | La skill coordina cuando lo pedís en el chat. |
+| Activo | La skill también se aplica a tareas no triviales bajo sus reglas. |
+
+El modo **Activo** puede agregar reglas globales en los agentes que tienen la skill instalada. **A pedido** y **Apagado** pueden quitarlas. Abrí una sesión nueva en el agente para que lea el cambio. Una corrida en curso conserva su ejecución al cambiar el modo.
+
+La integración admite los agentes registrados en la skill actual, **Claude Code, Codex, Antigravity y Gemini CLI**. Para usar ChatGPT web como pensador, prepará el plan allí y pasalo al agente que va a ejecutarlo. El widget podrá observar esa ejecución si se inicia con la skill en una carpeta configurada. El navegador no expone una corrida de planificación a la skill. Cambiar roles no cambia la cuenta, el plan ni el workspace autenticado en cada agente.
+
+Límites IA busca la skill instalada en las carpetas de usuario de los agentes. Si la guardaste en otra ubicación, podés indicar el script con `LIMITES_IA_COORD_SCRIPT`. Para observar actividad el widget lee la configuración global, el estado local de los procesos y archivos de metadatos de las carpetas seleccionadas. No envía prompts ni abre sesiones por sí mismo.
 
 ## Datos, conexiones y privacidad
 

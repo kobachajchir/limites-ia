@@ -1,5 +1,10 @@
 # Compatibilidad comprobada
 
+En 3.2.0 se verificó la integración con la copia instalada de la skill
+**coordinador**, que usa `config`, `modo on|auto|off` y `.coord/*/meta.json`.
+Se probaron los cambios de roles y modos con el CLI real y archivos temporales.
+La interfaz leyó estados de prueba con un PID real. No se lanzó una tarea contra un agente.
+
 Fecha de validación: **28/11/2026**. Programa: **3.1.0**.
 
 Las versiones siguientes corresponden a esta PC y esta ejecución. No expresan una

@@ -10,8 +10,10 @@ import sys
 import threading
 import time
 import tkinter as tk
+from tkinter import filedialog, ttk
+from pathlib import Path
 
-from . import core, ui, views, winshell
+from . import coordinator, coord_views, core, ui, views, winshell
 from .widget import CalibrateDialog, ManualDialog, Settings, single_instance
 
 ANIM_MS = 190
@@ -55,6 +57,14 @@ class App:
         self.hits = []
         self.panel_hits = {}
         self.panel_m = 0
+        self.coord_script = coordinator.find_script()
+        self.coord_state = coordinator.State(installed=bool(self.coord_script))
+        self.coord_hit = None
+        self.coord_side = False
+        self.coord_pending = False
+        self.coord_reading = False
+        self.coord_dialog = None
+        self._pill_base = None
 
         # ventanas en su propio hilo; sus eventos llegan por la cola
         self.uit = ui.UIThread([(lambda k, x, y: self.q.put(("pill", (k, x, y))), False),
@@ -80,6 +90,8 @@ class App:
         self.root.after(30000, self.tick)
         self.root.after(400, self.keep_top)
         self.root.after(4000, self._promote_icon)
+        self.root.after(0, self._coord_tick)
+        self.root.after(33, self._coord_frame)
 
     # ------------------------------------------------------------------ escala
     @staticmethod
@@ -117,6 +129,20 @@ class App:
                     self.panel_event(*val)
                 elif kind == "outside":
                     self.outside_event(*val)
+                elif kind == "coord_state":
+                    self.coord_reading = False
+                    if not self.coord_pending:
+                        self._set_coord_state(*val)
+                elif kind == "coord_saved":
+                    self.coord_pending = False
+                    error, snapshot = val
+                    if error:
+                        from tkinter import messagebox
+                        messagebox.showerror("Coordinador", error, parent=self.coord_dialog or self.root)
+                    if snapshot:
+                        self._set_coord_state(*snapshot)
+                    if self.panel_open and not self.anim:
+                        self.render_panel()
                 elif kind == "rows":
                     self.rows = val
                     self.last_refresh = time.time()
@@ -176,9 +202,15 @@ class App:
             img, self.hits = views.pill_h(rows, self.t, self.u, self.pill_height(), self.hover)
         else:
             img, self.hits = views.pill_v(rows, self.t, self.u, self.hover)
+        self._pill_base = img
+        self._present_pill()
+
+    def _present_pill(self, phase=None):
         if not self.show_bubble:
             self.pill.hide()
             return
+        img, self.coord_hit = coord_views.attach_pill(self._pill_base, self.t, self.u, self.coord_state,
+                                                      self.layout, phase)
         if self.pill.dragging:
             self.pill.show(img, self.pill.x, self.pill.y, 255 * self.opacity)
             return
@@ -206,7 +238,13 @@ class App:
             self.render_pill()
             return
         if kind == "click":
-            self.toggle_panel()
+            if self.coord_hit and self._coord_hit_at(x, y):
+                if self.panel_open and self.coord_side:
+                    self.close_panel()
+                else:
+                    self._toggle_coord()
+            else:
+                self.toggle_panel()
             return
         if kind == "rup":
             self.hide_tip()
@@ -227,6 +265,133 @@ class App:
                     self.hide_tip()
                 else:
                     self.show_tip(i)
+
+    def _coord_hit_at(self, x, y):
+        left, top, right, bottom = self.coord_hit
+        return left <= x < right and top <= y < bottom
+
+    # ------------------------------------------------------------------ coordinador
+    def _coord_tick(self):
+        if not self.coord_reading and not self.coord_pending:
+            self.coord_reading = True
+            folders = tuple(self.cfg.get("coord_folders", ()))
+
+            def read():
+                script = coordinator.find_script()
+                self.q.put(("coord_state", (script, coordinator.read_state(script, folders))))
+
+            threading.Thread(target=read, daemon=True).start()
+        self.root.after(900, self._coord_tick)
+
+    def _set_coord_state(self, script, state):
+        self.coord_script = script
+        if state != self.coord_state:
+            self.coord_state = state
+            self._present_pill()
+            if self.panel_open and self.coord_side and not self.anim:
+                self.render_panel()
+
+    def _coord_frame(self):
+        if self.coord_state.active and self.motion and self.show_bubble and not self.pill.dragging:
+            self._present_pill(time.monotonic()/1.45)
+            delay = 33
+        else:
+            delay = 200
+        self.root.after(delay, self._coord_frame)
+
+    def _toggle_coord(self):
+        was_open = self.panel_open
+        self.coord_side = not self.coord_side if was_open else True
+        if was_open:
+            self.close_panel(instant=True)
+        self.open_panel()
+
+    def _save_coord(self, *, mode=None, roles=None):
+        if not self.coord_script or self.coord_pending:
+            return
+        self.coord_pending = True
+        if self.panel_open and not self.anim:
+            self.render_panel()
+        script = self.coord_script
+        folders = tuple(self.cfg.get("coord_folders", ()))
+
+        def save():
+            error = None
+            try:
+                coordinator.change(script, mode=mode, roles=roles)
+            except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired):
+                error = ("No se pudo guardar el cambio. Revisá la instalación de la skill "
+                         "y su configuración global.")
+            self.q.put(("coord_saved", (error, (script, coordinator.read_state(script, folders)))))
+
+        threading.Thread(target=save, daemon=True).start()
+
+    def _coord_settings(self):
+        if self.coord_dialog:
+            self.coord_dialog.lift()
+            return
+        win = self.coord_dialog = tk.Toplevel(self.root)
+        win.title("Coordinador · Roles y carpetas")
+        win.resizable(True, False)
+        body = ttk.Frame(win, padding=16)
+        body.pack(fill="both", expand=True)
+        ttk.Label(body, text="Roles globales de la skill").grid(row=0, column=0, columnspan=2, sticky="w")
+        names = {label: agent for agent, label in coordinator.AGENTS.items()}
+        role_vars = []
+        for row, (label, role) in enumerate((("Piensa", self.coord_state.thinker),
+                                             ("Ejecuta", self.coord_state.executor)), start=1):
+            value = tk.StringVar(win, value=coordinator.AGENTS[role])
+            ttk.Label(body, text=label).grid(row=row, column=0, sticky="w", pady=4)
+            ttk.Combobox(body, textvariable=value, values=list(names),
+                         state="readonly" if self.coord_script else "disabled", width=30).grid(
+                row=row, column=1, sticky="ew", padx=(12, 0))
+            role_vars.append(value)
+        ttk.Label(body, text="Carpetas de trabajo para observar la actividad").grid(
+            row=3, column=0, columnspan=2, sticky="w", pady=(16, 5))
+        folders = tk.Listbox(body, width=58, height=5, exportselection=False)
+        folders.grid(row=4, column=0, columnspan=2, sticky="ew")
+        for path in self.cfg.get("coord_folders", ()):
+            folders.insert("end", path)
+
+        def add():
+            selected = filedialog.askdirectory(parent=win, title="Elegí la carpeta del proyecto")
+            if selected:
+                folder = str(Path(selected))
+                if folder not in folders.get(0, "end"):
+                    folders.insert("end", folder)
+
+        def remove():
+            selected = folders.curselection()
+            if selected:
+                folders.delete(selected[0])
+
+        def dismiss():
+            self.coord_dialog = None
+            win.destroy()
+
+        status = tk.StringVar(win)
+
+        def save():
+            roles = tuple(names[var.get()] for var in role_vars)
+            old = (self.coord_state.thinker, self.coord_state.executor)
+            if self.coord_script and roles[0] == roles[1] and roles != old:
+                status.set("Elegí dos agentes distintos.")
+                return
+            self.set_cfg(coord_folders=list(folders.get(0, "end")))
+            if self.coord_script and roles != old:
+                self._save_coord(roles=roles)
+            dismiss()
+
+        ttk.Button(body, text="Agregar carpeta…", command=add).grid(row=5, column=0, sticky="w", pady=6)
+        ttk.Button(body, text="Quitar seleccionada", command=remove).grid(row=5, column=1, sticky="w", pady=6)
+        ttk.Label(body, textvariable=status).grid(row=6, column=0, columnspan=2, sticky="w")
+        ttk.Button(body, text="Cancelar", command=dismiss).grid(row=7, column=0, sticky="w", pady=(8, 0))
+        ttk.Button(body, text="Guardar", command=save).grid(row=7, column=1, sticky="e", pady=(8, 0))
+        body.columnconfigure(1, weight=1)
+        win.protocol("WM_DELETE_WINDOW", dismiss)
+        win.bind("<Escape>", lambda event: dismiss())
+        win.attributes("-topmost", True)
+        win.lift()
 
     # ------------------------------------------------------------------ tooltip
     def show_tip(self, i):
@@ -257,16 +422,19 @@ class App:
         # Eventos leave/move encolados antes de hide nunca deben resucitar la ventana.
         if not self.panel_open:
             return
-        img, self.panel_hits, self.panel_m = views.panel(self.view_rows(), self.t, self.u, time.time(),
-                                                         self.last_refresh, self.hover_btn,
-                                                         self.press_btn, self.press_amount, self.motion)
+        def draw(scale):
+            return views.panel(self.view_rows(), self.t, scale, time.time(), self.last_refresh,
+                               self.hover_btn, self.press_btn, self.press_amount, self.motion,
+                               coord_state=self.coord_state if self.coord_side else None,
+                               coord_pending=self.coord_pending, coord_button=True)
+
+        img, self.panel_hits, self.panel_m = draw(self.u)
         self.panel_u = self.u
+        max_w = self.screen()[0] - 16 * self.dpi
         max_h = self.screen()[1] - 16 * self.dpi
-        if img.height > max_h:
-            self.panel_u *= max_h / img.height
-            img, self.panel_hits, self.panel_m = views.panel(
-                self.view_rows(), self.t, self.panel_u, time.time(), self.last_refresh,
-                self.hover_btn, self.press_btn, self.press_amount, self.motion)
+        if img.height > max_h or img.width > max_w:
+            self.panel_u *= min(max_h / img.height, max_w / img.width)
+            img, self.panel_hits, self.panel_m = draw(self.panel_u)
         x, y = self.panel_xy(img.width, img.height, self.panel_m)
         if self._backdrop is not None and self._backdrop.size == img.size:
             img = views.with_backdrop(img, self._backdrop, self.panel_m, self.t['panel_r'] * self.panel_u)
@@ -361,7 +529,7 @@ class App:
             print('Sin desenfoque de fondo:', exc, file=sys.stderr)
 
     def outside_event(self, x, y):
-        if self.panel_open and not (self.panel.contains(x, y) or self.pill.contains(x, y)):
+        if not self.coord_dialog and self.panel_open and not (self.panel.contains(x, y) or self.pill.contains(x, y)):
             self._outside_closed_at = time.monotonic()
             self.close_panel()
 
@@ -416,6 +584,14 @@ class App:
                 self.refresh()
             elif btn == "settings":
                 Settings(self)
+            elif btn == "coord:panel":
+                self._toggle_coord()
+            elif btn == "coord:settings":
+                self._coord_settings()
+            elif btn and btn.startswith("coord:"):
+                mode = btn.split(":", 1)[1]
+                if mode != self.coord_state.mode:
+                    self._save_coord(mode=mode)
         elif kind == "rup":
             self.show_menu()
 
@@ -461,6 +637,7 @@ class App:
         manual = [("item", "manual:%d" % i, a["name"], False)
                   for i, a in enumerate(self.cfg["accounts"]) if a.get("type") == "manual"]
         e = [("item", "toggle", "Mostrar / ocultar panel", False), ("item", "refresh", "Actualizar ahora", False),
+             ("item", "coord_panel", "Abrir Coordinador", False),
              ("sep",),
              ("sub", "Estilo", styles), ("sub", "Disposición", layouts),
              ("sub", "Tamaño", sizes), ("sub", "Opacidad", ops),
@@ -488,6 +665,9 @@ class App:
                 self.toggle_panel()
         elif c == "refresh":
             self.refresh()
+        elif c == "coord_panel":
+            if not self.panel_open or not self.coord_side:
+                self._toggle_coord()
         elif c == "dock":
             self.dock = not self.dock
             self.pill.drag_threshold = int((12 if self.dock else 5) * self.dpi)

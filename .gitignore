@@ -19,3 +19,4 @@ test-results*/
 .DS_Store
 Thumbs.db
 limites_ia/assets/
+.coord/

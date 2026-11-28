@@ -1,0 +1,164 @@
+"""Adaptador local para la skill coordinador. No lanza tareas ni lee sus prompts."""
+import ctypes
+import json
+import os
+import subprocess
+import sys
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+AGENTS = {'claude': 'Claude Code', 'codex': 'Codex', 'antigravity': 'Antigravity',
+          'gemini-cli': 'Gemini CLI'}
+MODES = {'off': 'Apagado', 'auto': 'A pedido', 'on': 'Activo'}
+STATES = {'running': 'En curso', 'queued': 'En cola', 'created': 'Preparando',
+          'waiting_handoff': 'Espera entrega', 'done': 'Terminó', 'partial': 'Parcial',
+          'failed': 'Falló', 'interrupted': 'Interrumpida', 'unknown': 'Sin confirmar'}
+
+
+@dataclass(frozen=True)
+class Run:
+    id: str
+    agent: str
+    role: str
+    status: str
+    project: str
+
+
+@dataclass(frozen=True)
+class State:
+    installed: bool = False
+    mode: str = 'auto'
+    thinker: str = 'claude'
+    executor: str = 'codex'
+    folders: int = 0
+    runs: tuple[Run, ...] = ()
+    active: int = 0
+    error: bool = False
+
+    @property
+    def pair(self):
+        current = next((run for run in self.runs if run.status == 'running'), None)
+        if current:
+            if current.role == 'consult':
+                return current.agent, self.executor
+            return self.thinker, current.agent
+        return self.thinker, self.executor
+
+
+def find_script():
+    override = os.environ.get('LIMITES_IA_COORD_SCRIPT')
+    candidates = [Path(override)] if override else [
+        Path.home() / folder / 'skills' / 'coordinador' / 'scripts' / 'coord.py'
+        for folder in ('.codex', '.claude', '.gemini/antigravity', '.agents')]
+    return next((path for path in candidates if path.is_file()), None)
+
+
+def _read(path):
+    try:
+        payload = json.loads(path.read_text(encoding='utf-8-sig'))
+        return payload if isinstance(payload, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _process_alive(pid):
+    if type(pid) is not int or not 0 < pid < 2**32:
+        return None
+    if os.name != 'nt':
+        try:
+            os.kill(pid, 0)
+            return True
+        except ProcessLookupError:
+            return False
+        except OSError:
+            return None
+    from ctypes import wintypes as w
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel.OpenProcess.argtypes = [w.DWORD, w.BOOL, w.DWORD]
+    kernel.OpenProcess.restype = w.HANDLE
+    kernel.WaitForSingleObject.argtypes = [w.HANDLE, w.DWORD]
+    kernel.WaitForSingleObject.restype = w.DWORD
+    kernel.CloseHandle.argtypes = [w.HANDLE]
+    kernel.CloseHandle.restype = w.BOOL
+    handle = kernel.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+    if not handle:
+        return False if ctypes.get_last_error() == 87 else None
+    try:
+        result = kernel.WaitForSingleObject(handle, 0)
+        return {0: False, 258: True}.get(result)
+    finally:
+        kernel.CloseHandle(handle)
+
+
+def read_state(script, folders, config_path=None, process_alive=_process_alive):
+    home = Path(os.environ.get('AGENT_COORD_HOME') or '~/.agent-coordinator').expanduser()
+    config_path = config_path or home / 'config.json'
+    config = _read(config_path)
+    config_error = config_path.is_file() and not config
+    mode, thinker, executor = (config.get(key, default) for key, default in
+                               (('mode', 'auto'), ('thinker', 'claude'), ('executor', 'codex')))
+    runs = []
+    for folder in folders:
+        project = Path(folder)
+        try:
+            metadata = []
+            for path in (project / '.coord').glob('*/meta.json'):
+                try:
+                    metadata.append((path.stat().st_mtime, path))
+                except OSError:
+                    continue
+            for changed, path in sorted(metadata, reverse=True)[:24]:
+                meta = _read(path)
+                agent, role = meta.get('agent'), meta.get('role')
+                if not isinstance(agent, str) or agent not in AGENTS or role not in ('consult', 'execute'):
+                    continue
+                status = meta.get('status', 'unknown')
+                if status == 'running':
+                    alive = process_alive(meta.get('pid'))
+                    status = {True: 'running', False: 'interrupted', None: 'unknown'}[alive]
+                elif status == 'waiting_handoff' and (path.parent / 'plan.txt').is_file() and role == 'consult':
+                    status = 'done'
+                if status in ('done', 'waiting_handoff'):
+                    result = _read(path.parent / 'report.json').get('status')
+                    if isinstance(result, str):
+                        status = {'ok': 'done', 'partial': 'partial', 'failed': 'failed',
+                                  'unknown': 'unknown'}.get(result, status)
+                if status in ('created', 'queued') and time.time() - changed > 300:
+                    status = 'unknown'
+                if not isinstance(status, str) or status not in STATES:
+                    status = 'unknown'
+                runs.append((changed, Run(path.parent.name, agent, role, status, project.name)))
+        except OSError:
+            continue
+    ordered = [run for _, run in sorted(runs, key=lambda item: (item[1].status == 'running', item[0]),
+                                       reverse=True)]
+    def known(value, choices, default):
+        return value if isinstance(value, str) and value in choices else default
+
+    return State(bool(script), known(mode, MODES, 'auto'),
+                 known(thinker, AGENTS, 'claude'), known(executor, AGENTS, 'codex'),
+                 len(folders), tuple(ordered[:3]), sum(run.status == 'running' for run in ordered),
+                 config_error)
+
+
+def change(script, mode=None, roles=None):
+    """Pasa exclusivamente opciones validadas al CLI instalado de la skill."""
+    if not script or (mode is None) == (roles is None):
+        raise ValueError('Se requiere la skill y un cambio de configuración.')
+    if mode is not None:
+        if mode not in MODES:
+            raise ValueError('Modo de coordinación inválido.')
+        args = ['modo', mode]
+    else:
+        thinker, executor = roles
+        if thinker not in AGENTS or executor not in AGENTS or thinker == executor:
+            raise ValueError('Elegí dos agentes distintos.')
+        args = ['config', '--thinker', thinker, '--executor', executor]
+    python = Path(sys.executable)
+    if python.name.lower() == 'pythonw.exe':
+        python = python.with_name('python.exe')
+    result = subprocess.run([str(python), str(script), *args], capture_output=True, timeout=15,
+                            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    if result.returncode:
+        raise RuntimeError('El CLI del Coordinador no pudo guardar el cambio.')

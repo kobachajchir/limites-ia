@@ -74,3 +74,14 @@ py -3.13 tests/windows_smoke.py
 La segunda orden requiere escritorio Windows interactivo. La CI sólo compila y
 ejecuta pruebas unitarias; no equivale a la prueba de interfaz real.
 Los resultados y capturas son locales; no subir imágenes con datos de cuentas reales.
+
+## Coordinador en 3.2.0
+
+La prueba Windows usa un proyecto temporal con una corrida de ejemplo. Verifica que
+el proceso activo inicie el brillo, que dos fases dibujen posiciones distintas, que
+el separador de la píldora abra el lateral y que una corrida terminada detenga el
+movimiento. También prueba los cambios externos de modo y roles y el cierre por clic
+afuera con el lateral abierto. Se mantienen las 33 comprobaciones de la versión 3.1.0.
+
+Las pruebas unitarias cubren los metadatos de corridas interrumpidas, la espera de
+entrega, los resultados parciales y la selección de carpetas.

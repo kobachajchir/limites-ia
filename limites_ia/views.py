@@ -7,6 +7,7 @@ import datetime as dt
 from PIL import Image, ImageDraw, ImageFont
 
 from . import core, ui
+from . import coord_views
 
 # ====================================================================== estilos
 _VAR_FONT = os.path.join(ui._FONT_DIR, "SegUIVar.ttf")
@@ -249,28 +250,36 @@ def with_backdrop(image, backdrop, margin, radius):
     return Image.alpha_composite(blurred, image)
 
 
-def panel(rows, t, u, now, last_refresh, hover_btn=None, press_btn=None, press_amount=0.0, motion=True):
-    W_ = PANEL_W * u
+def panel(rows, t, u, now, last_refresh, hover_btn=None, press_btn=None, press_amount=0.0, motion=True,
+          *, coord_state=None, coord_pending=False, coord_button=False):
+    side = coord_views.SIDE_WIDTH * u if coord_state is not None else 0
+    W_ = PANEL_W * u + side
     m = M * u
     p = 16 * u
     head = 56 * u
     rh, gap = 112 * u, 8 * u
     foot = 34 * u
     H_ = head + len(rows) * (rh + gap) - gap + p + foot
+    if coord_state is not None:
+        H_ = max(H_, coord_views.SIDE_MIN_H * u)
     c = C(W_ + 2 * m, H_ + 2 * m, t)
     pr = t["panel_r"] * u
     c.shadow(m, m, m + W_, m + H_, pr, blur=14 * u, alpha=t["shadow"], dy=6 * u)
     c.rrect(m, m, m + W_, m + H_, pr, fill=t["panel_bg"], outline=t["panel_border"], width=1)
     # cabecera
-    x0, y0 = m + p, m
+    x0, y0 = m + side + p, m
     c.text(x0, y0 + 22 * u, "Límites IA", 15 * u, "semibold")
     c.text(x0, y0 + 41 * u, "Actualizado " + core.fmt_ago(last_refresh, now), 10 * u, fill=t["sub"])
     hits = {}
     bx = m + W_ - p
-    for name, glyph in (("close", "close"), ("settings", "gear"), ("refresh", "refresh")):
+    buttons = [("close", "close"), ("settings", "gear"), ("refresh", "refresh")]
+    if coord_button:
+        buttons.append(("coord:panel", "coord"))
+    for name, glyph in buttons:
         bw = 30 * u
         b = (bx - bw, y0 + 15 * u, bx, y0 + 15 * u + bw)
-        fill = solid(t["panel_bg"], t["pill_hover"] if hover_btn == name else t["button"])
+        selected = name == "coord:panel" and coord_state is not None
+        fill = solid(t["panel_bg"], t["pill_hover"] if hover_btn == name or selected else t["button"])
         amount = press_amount if press_btn == name else 0
         fill = ui.blend(fill, solid(t['panel_bg'], ui.with_alpha(t['text'], 60)), amount)
         inset = amount * u if motion else 0
@@ -282,10 +291,13 @@ def panel(rows, t, u, now, last_refresh, hover_btn=None, press_btn=None, press_a
     # filas
     y = m + head
     for r in rows:
-        _row(c, t, u, r, m + p * 0.75, y, m + W_ - p * 0.75, rh, now)
+        _row(c, t, u, r, m + side + p * 0.75, y, m + W_ - p * 0.75, rh, now)
         y += rh + gap
-    c.text(m + W_ / 2, m + H_ - foot / 2, "Clic derecho: opciones  ·  pasá el mouse por la píldora para el detalle",
+    c.text(m + side + (W_-side) / 2, m + H_ - foot / 2, "Clic derecho: opciones  ·  pasá el mouse por la píldora para el detalle",
            9.5 * u, fill=t["faint"], anchor="mm")
+    if coord_state is not None:
+        coord_views.sidebar(c, t, u, m, m, H_, coord_state, hover_btn, press_btn, press_amount,
+                            hits, coord_pending)
     return c.image(), hits, m
 
 
@@ -335,7 +347,12 @@ def _row(c, t, u, r, x1, y, x2, rh, now):
 def _glyph(c, kind, cx, cy, s, color):
     w = max(1, int(c.s(1.6 * s / 13)))
     h = s / 2.0
-    if kind == "close":
+    if kind == "coord":
+        c.circle(cx-h*.7, cy, h*.24, fill=color)
+        c.d.line(c.box(cx-h*.22, cy, cx+h*.76, cy), fill=color, width=w)
+        for offset in (-h*.37, h*.37):
+            c.d.line(c.box(cx+h*.32, cy+offset, cx+h*.76, cy), fill=color, width=w)
+    elif kind == "close":
         c.d.line(c.box(cx - h * 0.7, cy - h * 0.7, cx + h * 0.7, cy + h * 0.7), fill=color, width=w)
         c.d.line(c.box(cx - h * 0.7, cy + h * 0.7, cx + h * 0.7, cy - h * 0.7), fill=color, width=w)
     elif kind == "refresh":

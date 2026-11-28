@@ -2,20 +2,31 @@
 Ejecutar con Python 3.13 desde Windows: python tests/windows_smoke.py [directorio-resultados]
 """
 import json
+import os
 import sys
 import tempfile
 import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from PIL import Image, ImageGrab
-from limites_ia import app, core, ui, views
+from PIL import Image, ImageChops, ImageGrab
+from limites_ia import app, coordinator, coord_views, core, ui, views
 
 out = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(tempfile.mkdtemp(prefix='limites-test-'))
 out.mkdir(parents=True, exist_ok=True)
+os.environ["AGENT_COORD_HOME"] = str(out / "skill")
+skill_config = Path(os.environ["AGENT_COORD_HOME"]) / "config.json"
+skill_config.parent.mkdir(exist_ok=True)
+skill_config.write_text('{"mode":"auto","thinker":"claude","executor":"codex"}', encoding="utf-8")
+project = out / "Proyecto demo"
+run_folder = project / ".coord" / "demo-01"
+run_folder.mkdir(parents=True, exist_ok=True)
+meta = run_folder / "meta.json"
+if meta.exists():
+    meta.unlink()
 core.CONFIG_DIR = str(out)
 core.load_config = lambda: dict(accounts=[], style='win11', opacity=.9, dock=False,
-                                position=[30, 50], blur_radius=16)
+                                position=[30, 50], blur_radius=16, coord_folders=[str(project)])
 core.save_config = lambda cfg: None
 app.winshell.Tray = lambda *a, **kw: None
 app.App.refresh = lambda self: None
@@ -109,6 +120,32 @@ def scenarios():
     a.close_panel(instant=True); yield 150
     check('Hooks balanceados', a.uit.hook is None and a.uit.hook_installs==a.uit.hook_removals,
           installed=a.uit.hook_installs, removed=a.uit.hook_removals)
+
+    meta.write_text(json.dumps(dict(agent='codex', role='execute', status='running', pid=os.getpid())))
+    yield 1100
+    state = a.coord_state
+    check('Detector del coordinador lee la corrida activa', state.active == 1 and state.pair == ('claude','codex'))
+    a.render_pill()
+    frames = [coord_views.attach_pill(a._pill_base, a.t, a.u, state, a.layout, phase)[0]
+              for phase in (.30, .56)]
+    check('Brillo cambia de posición', ImageChops.difference(*[frame.convert('RGB') for frame in frames]).getbbox())
+    frames[1].save(out/'coordinador-pildora.png')
+    left, top, right, bottom = a.coord_hit
+    a.pill_event('click',(left+right)//2,(top+bottom)//2)
+    yield 450
+    check('Píldora abre el lateral', a.panel_open and a.coord_side and 'coord:settings' in a.panel_hits)
+    # Render sintético para compartir. La captura del escritorio puede incluir otras ventanas.
+    image, _, _ = views.panel(a.rows, a.t, 1, now,now,coord_state=state,coord_button=True)
+    image.save(out/'coordinador-demo.png')
+    meta.write_text(json.dumps(dict(agent='codex', role='execute', status='done')))
+    yield 1200
+    check('Estado y brillo se detienen al terminar', a.coord_state.active == 0 and
+          a.coord_state.runs[0].status == 'done')
+    skill_config.write_text('{"mode":"off","thinker":"codex","executor":"claude"}', encoding="utf-8")
+    yield 1200
+    check('Lee cambio externo de modo y roles', a.coord_state.mode == 'off' and a.coord_state.pair == ('codex','claude'))
+    outside(); yield 400
+    closed('Clic fuera cierra ambas secciones')
 
 steps=scenarios()
 def advance():
