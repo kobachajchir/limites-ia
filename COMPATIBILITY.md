@@ -1,5 +1,9 @@
 # Compatibilidad comprobada
 
+En 3.3.2 se consultó `rateLimitResetCredits` con detalle mediante Codex app-server
+en el cliente instalado. Una sesión local devolvió saldo y filas con vencimiento.
+Las pruebas también cubren saldos sin detalle y cuentas sin lectura actual.
+
 En 3.2.0 se verificó la integración con la copia instalada de la skill
 **coordinador**, que usa `config`, `modo on|auto|off` y `.coord/*/meta.json`.
 Se probaron los cambios de roles y modos con el CLI real y archivos temporales.

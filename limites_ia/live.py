@@ -122,7 +122,7 @@ def codex_rate_limits(codex_home, timeout=20, with_account=False):
                   {"jsonrpc": "2.0", "method": "initialized"},
                   {"jsonrpc": "2.0", "id": 3, "method": "account/read", "params": {}},
                   {"jsonrpc": "2.0", "id": 2, "method": "account/rateLimits/read",
-                   "params": {"excludeResetCreditDetails": True}}):
+                   "params": {"excludeResetCreditDetails": False}}):
             p.stdin.write((json.dumps(m) + "\n").encode())
             p.stdin.flush()
         done.wait(timeout)
@@ -138,6 +138,39 @@ def codex_rate_limits(codex_home, timeout=20, with_account=False):
     if with_account:
         return result[0], account[0], err[0]
     return result[0], err[0]
+
+
+def _banked_resets(response):
+    """Separar los otorgamientos canjeables de los créditos y ventanas regulares."""
+    summary = (response or {}).get("rateLimitResetCredits")
+    if not isinstance(summary, dict):
+        return None
+    count = summary.get("availableCount")
+    if type(count) is not int or count < 0:
+        return None
+    details = summary.get("credits")
+    entries, seen = [], set()
+    for item in details if isinstance(details, list) else ():
+        if not isinstance(item, dict) or item.get("status") != "available":
+            continue
+        credit_id = item.get("id")
+        if not isinstance(credit_id, str) or not credit_id or credit_id in seen:
+            continue
+        seen.add(credit_id)
+        expires = item.get("expiresAt")
+        title = item.get("title")
+        label = " ".join(title.split())[:80] if isinstance(title, str) else ""
+        expiration_known = "expiresAt" in item and (
+            expires is None or type(expires) is int and 0 < expires < 253402214400)
+        entries.append({
+            "type": label or ("Reset de límites de Codex" if item.get("resetType") == "codexRateLimits"
+                              else "Tipo no informado"),
+            "expires_at": expires if expiration_known else None,
+            "expiration_known": expiration_known,
+        })
+    account = response.get("accountId")
+    return {"count": count, "entries": entries[:count],
+            "account_key": account if isinstance(account, str) else None}
 
 
 def codex_live_usage(account, now=None):
@@ -168,6 +201,8 @@ def codex_live_usage(account, now=None):
         out[name] = _window(w.get("usedPercent"), w.get("resetsAt"), ts,
                             (w.get("windowDurationMins") or span // 60) * 60, detail=stale, now=now)
     out["plan"] = snap.get("plan")
+    if res:
+        out["banked_resets"] = _banked_resets(res)
     return out
 
 
@@ -358,7 +393,7 @@ def codex_workspaces_rows(account, now=None):
     now = now or time.time()
     st = _load_state().get("codex_ws") or {}
     homes = account.get("codex_homes") or list(core.CODEX_HOMES)
-    active, errors = set(), []
+    active, errors, banked = set(), [], {}
     for home in homes:
         if not os.path.isfile(os.path.join(os.path.expanduser(home), "auth.json")):
             continue
@@ -372,6 +407,7 @@ def codex_workspaces_rows(account, now=None):
         st[key] = {"plan": plan, "ws": (acc or {}).get("workspaceName"), "ts": now, "win": _norm_rl(rl),
                    "home": home, "live": True}
         active.add(key)
+        banked[key] = _banked_resets(res)
     # Sembrar con las sesiones guardadas (registran el id de cuenta de cada sesión)
     try:
         home0 = os.path.expanduser(homes[0])
@@ -397,7 +433,7 @@ def codex_workspaces_rows(account, now=None):
         name = names.get(key) or _ws_default_name(s.get("plan"), s.get("ws"))
         is_live = key in active
         detail = "" if is_live else "inactivo · último dato"
-        data = {}
+        data = {"banked_resets": banked[key]} if key in banked else {}
         for win, span in (("5h", core.H5), ("week", core.WEEK)):
             w = (s.get("win") or {}).get(win)
             if not w:

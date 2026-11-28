@@ -8,15 +8,33 @@ if sys.platform == 'win32':
 
 @unittest.skipUnless(sys.platform == 'win32', 'Motor Win32')
 class ViewContracts(unittest.TestCase):
-    def test_reset_list_uses_only_known_future_windows(self):
+    def test_banked_resets_ignore_automatic_windows_and_stale_counts(self):
         rows = [
-            {'account': {'name': 'Claude'}, 'data': {
+            {'account': {'name': 'Claude', 'type': 'claude'}, 'data': {
                 '5h': {'resets_at': 101}, 'week': {'resets_at': 300}}},
-            {'account': {'name': 'Codex'}, 'data': {
-                '5h': {'resets_at': 90}, 'week': {'resets_at': None}}},
+            {'account': {'name': 'Codex', 'type': 'codex_live'}, 'data': {
+                '5h': {'resets_at': 900}, 'week': {'resets_at': 1200}}},
         ]
-        self.assertEqual(views.next_resets(rows, 100),
-                         [(101, 'Claude', '5 horas'), (300, 'Claude', 'Semanal')])
+        self.assertEqual(views.banked_resets(rows, 100),
+                         ('—', [('Codex', 'Saldo no informado', '—')]))
+
+    def test_banked_resets_count_unknown_details_without_counting_expired(self):
+        from limites_ia.live import _banked_resets
+        summary = _banked_resets({"rateLimitResetCredits": {
+            "availableCount": 3,
+            "credits": [
+                {"id": "expired", "status": "available", "expiresAt": 99},
+                {"id": "on-time", "status": "available", "expiresAt": None,
+                 "resetType": "codexRateLimits"},
+                {"id": "on-time", "status": "available", "expiresAt": None},
+                {"id": "used", "status": "redeemed", "expiresAt": 200},
+            ],
+        }})
+        account = {"name": "Codex", "type": "codex_live"}
+        label, lines = views.banked_resets([{"account": account, "data": {"banked_resets": summary}}], 100)
+        self.assertEqual(label, "2")
+        self.assertIn(("Codex", "Reset de límites de Codex", "Sin vencimiento"), lines)
+        self.assertIn(("Codex", "1 sin detalle de tipo o vencimiento", "—"), lines)
 
     def test_reset_next_day_is_unambiguous(self):
         now=dt.datetime(2026,11,28,23,30).timestamp()

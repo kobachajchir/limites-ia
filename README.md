@@ -4,7 +4,7 @@ Widget para **Windows 11** que reúne el margen de uso de varias cuentas de IA e
 
 ![Panel con datos de demostración](docs/panel-demo.png)
 
-**Versión 3.3.1.** Proyecto independiente, sin afiliación con OpenAI, Anthropic o Google.
+**Versión 3.3.2.** Proyecto independiente, sin afiliación con OpenAI, Anthropic o Google.
 
 ## Qué muestra
 
@@ -16,7 +16,7 @@ Widget para **Windows 11** que reúne el margen de uso de varias cuentas de IA e
 - Temas Windows 11, claro y oscuro; tamaño, opacidad, disposición y desenfoque configurables desde el menú de la bandeja.
 - Servidor MCP opcional para consultar límites desde los agentes.
 - Coordinador en la píldora y en un panel lateral, con selección de roles y seguimiento de corridas.
-- Contador de próximos reinicios. Hacé clic en el reloj de la píldora para ver cuenta, ventana y vencimiento.
+- Contador de resets otorgados por Codex. Hacé clic en la píldora para ver cuenta, tipo y vencimiento.
 
 ## Requisitos e instalación
 
@@ -82,9 +82,11 @@ La integración admite los agentes registrados en la skill actual, **Claude Code
 
 Límites IA busca la skill instalada en las carpetas de usuario de los agentes. Si la guardaste en otra ubicación, podés indicar el script con `LIMITES_IA_COORD_SCRIPT`. Para observar actividad el widget lee la configuración global, el estado local de los procesos y archivos de metadatos de las carpetas seleccionadas. No envía prompts ni abre sesiones por sí mismo.
 
-## Próximos reinicios
+## Resets otorgados por Codex
 
-El reloj con contador al lado del Coordinador reúne los reinicios informados por las cuentas, tanto de 5 horas como semanales. Al abrirlo, la lista ordena cada ventana por fecha y muestra la hora local. El contador incluye sólo ventanas con vencimiento futuro informado. El menú de bandeja también ofrece **Próximos reinicios**.
+El contador al lado del Coordinador reúne los resets otorgados por Codex que están disponibles para canjear. Hacé clic para ver la cuenta, el tipo de reset y su vencimiento en hora local. El menú de bandeja también ofrece **Resets otorgados (Codex)**.
+
+El saldo viene de `rateLimitResetCredits` en la lectura oficial de Codex app-server. Un **+** indica que el número se confirmó sólo para parte de las cuentas. **—** indica que no hay un saldo completo ni un saldo positivo confirmado. Cuando un saldo trae menos detalles que resets, el panel muestra cuántos quedan sin detallar. Los horarios automáticos de 5 horas y semana siguen en el panel de límites. Para canjear un reset usá los controles de Codex. [Ayuda oficial de Codex](https://help.openai.com/en/articles/20001498-how-resets-work-in-codex)
 
 ## Datos, conexiones y privacidad
 

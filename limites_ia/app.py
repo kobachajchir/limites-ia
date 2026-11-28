@@ -79,6 +79,7 @@ class App:
         self.reset_hit = None
         self.reset_panel = False
         self.resets = []
+        self.reset_count = "—"
 
         # ventanas en su propio hilo; sus eventos llegan por la cola
         self.uit = ui.UIThread([(lambda k, x, y: self.q.put(("pill", (k, x, y))), False),
@@ -228,7 +229,7 @@ class App:
     # ------------------------------------------------------------------ píldora
     def render_pill(self):
         rows = self.view_rows()
-        self.resets = views.next_resets(rows, time.time())
+        self.reset_count, self.resets = views.banked_resets(rows, time.time())
         if self.layout == "horizontal":
             img, self.hits = views.pill_h(rows, self.t, self.u, self.pill_height(), self.hover)
         else:
@@ -240,7 +241,7 @@ class App:
         self._pill_frame, self.coord_hit = coord_views.attach_pill(
             self._pill_base, self.t, self.u, self.coord_state, self.layout)
         self._pill_frame, self.reset_hit = views.reset_badge(
-            self._pill_frame, self.t, self.u, self.layout, len(self.resets))
+            self._pill_frame, self.t, self.u, self.layout, self.reset_count)
         self._present_pill(self._pill_frame)
         self._schedule_coord_frame()
 
@@ -500,7 +501,7 @@ class App:
 
     def _panel_button_label(self, button):
         if button == "close":
-            return "Cerrar próximos reinicios" if self.reset_panel else "Cerrar panel de límites"
+            return "Cerrar resets otorgados" if self.reset_panel else "Cerrar panel de límites"
         if button == "refresh":
             return "Actualizando límites…" if self._refresh_jobs else "Actualizar límites"
         if button == "settings":
@@ -814,7 +815,7 @@ class App:
                   for i, a in enumerate(self.cfg["accounts"]) if a.get("type") == "manual"]
         e = [("item", "toggle", "Mostrar / ocultar panel", False), ("item", "refresh", "Actualizar ahora", False),
              ("item", "coord_panel", "Abrir Coordinador", False),
-             ("item", "reset_panel", "Próximos reinicios", False),
+             ("item", "reset_panel", "Resets otorgados (Codex)", False),
              ("sep",),
              ("sub", "Estilo", styles), ("sub", "Disposición", layouts),
              ("sub", "Tamaño", sizes), ("sub", "Opacidad", ops),

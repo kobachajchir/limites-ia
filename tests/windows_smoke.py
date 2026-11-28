@@ -42,6 +42,9 @@ a.rows = [dict(account=dict(name=name, type=kind, color='#10a37f'), data={
     for name, kind in [('Codex · Personal','codex'),('Codex · Business','codex'),
                        ('Claude','claude'),('Antigravity · Gemini','antigravity'),
                        ('Antigravity · Claude/GPT','antigravity')]]
+a.rows[0]['data']['banked_resets'] = {'count': 2, 'entries': [
+    {'type': 'Reset de límites de Codex', 'expires_at': int(now+86400), 'expiration_known': True}]}
+a.rows[1]['data']['banked_resets'] = {'count': 0, 'entries': []}
 checks=[]
 alphas=[]
 original=a.panel.update
@@ -212,7 +215,7 @@ def scenarios():
     check('Distancia uniforme por proveedor', len(coords) > 2 and
           max(coords[i+1][0]-coords[i][0] for i in range(len(coords)-1))-
           min(coords[i+1][0]-coords[i][0] for i in range(len(coords)-1)) < .01)
-    check('Cuenta los reinicios de 5 h y semana', len(a.resets) == len(a.rows)*2)
+    check('Cuenta otorgamientos y excluye reinicios automáticos', a.reset_count == '2' and len(a.resets) == 3)
     x1,y1,x2,y2 = a.reset_hit
     a.pill_event('click', (x1+x2)//2, (y1+y2)//2)
     yield 400
@@ -220,7 +223,7 @@ def scenarios():
           set(a.panel_hits) == {'close'})
     hover('close'); yield app.BUTTON_TIP_MS+100
     check('Cerrar reinicios tiene su propio tooltip', a.panel_tipw.visible and
-          a._panel_tip_key[1] == 'Cerrar próximos reinicios')
+          a._panel_tip_key[1] == 'Cerrar resets otorgados')
     img, _, _, _ = views.reset_panel(a.resets, a.t, 1, a.motion)
     img.save(out/'reinicios-demo.png')
     a._pill_frame.save(out/'pildora-compacta.png')

@@ -166,16 +166,47 @@ def left_text(d, win, now):
     return "sin uso"
 
 
-def next_resets(rows, now):
-    resets = []
+def banked_resets(rows, now):
+    lines, seen = [], set()
+    known, unknown, total = False, False, 0
+    # Si la misma cuenta está configurada dos veces, preferir su lectura consultada.
+    rows = sorted(rows, key=lambda row: bool((row.get("data") or {}).get("banked_resets")), reverse=True)
     for row in rows:
-        name = row["account"].get("name", "Cuenta")
-        data = row.get("data") or {}
-        for key, label in (("5h", "5 horas"), ("week", "Semanal")):
-            stamp = (data.get(key) or {}).get("resets_at")
-            if isinstance(stamp, (float, int)) and now < stamp < 253402214400:
-                resets.append((stamp, name, label))
-    return sorted(resets)
+        account = row["account"]
+        if not account.get("type", "").startswith("codex"):
+            continue
+        name = account.get("name", "Codex")
+        summary = (row.get("data") or {}).get("banked_resets")
+        key = (summary or {}).get("account_key") or account.get("workspace_key") or name
+        if key in seen:
+            continue
+        seen.add(key)
+        if summary is None:
+            unknown = True
+            lines.append((float("inf"), name, "Saldo no informado", "—"))
+            continue
+        known = True
+        entries = summary["entries"]
+        expired = 0
+        for item in entries:
+            stamp = item["expires_at"]
+            if stamp is not None and stamp <= now:
+                expired += 1
+                continue
+            if stamp is not None:
+                expires = dt.datetime.fromtimestamp(stamp).strftime("%d/%m/%Y · %H:%M")
+            else:
+                expires = "Sin vencimiento" if item["expiration_known"] else "Sin fecha informada"
+            lines.append((stamp if stamp is not None else float("inf"), name, item["type"], expires))
+        total += max(0, summary["count"]-expired)
+        remaining = summary["count"]-len(entries)
+        if remaining > 0:
+            lines.append((float("inf"), name, f"{remaining} sin detalle de tipo o vencimiento", "—"))
+        elif summary["count"] == expired:
+            lines.append((float("inf"), name, "0 disponibles", "—"))
+    # Un guion distingue un dato pendiente o incompleto sin saldo observado de un 0 confirmado.
+    badge = "—" if not known or unknown and total == 0 else str(total) + ("+" if unknown else "")
+    return badge, [(name, kind, expires) for _, name, kind, expires in sorted(lines)]
 
 
 def reset_badge(base, theme, u, layout, count):
@@ -186,7 +217,7 @@ def reset_badge(base, theme, u, layout, count):
     bg = theme["pill_bg"] if horizontal else theme["panel_bg"]
     c.rrect(0, 0, w-1, h-1, min(7*u, h/2), fill=bg, outline=theme["pill_border"])
     text = str(count)
-    color = theme["text"] if count else theme["sub"]
+    color = theme["sub"] if text in ("0", "—") else theme["text"]
     glyph = min(12*u, h*.36)
     number_size = min(11*u, h*.31)
     left = (w-glyph-c.textlen(text, number_size, "semibold")-5*u)/2
@@ -310,22 +341,23 @@ def reset_panel(resets, t, u, motion):
     c.img.paste(_panel_shadow((w, h), (m, m+6*u, w-m, h-m+6*u), radius, 14*u, t["shadow"]))
     c.rrect(m, m, w-m, h-m, radius, fill=bg, outline=t["panel_border"])
     left, right = m+15*u, w-m-15*u
-    c.text(left, m+22*u, "Próximos reinicios", 15*u, "semibold")
-    c.text(left, m+42*u, "Ventanas de uso · Hora local", 10*u, fill=t["sub"])
+    c.text(left, m+22*u, "Resets otorgados", 15*u, "semibold")
+    c.text(left, m+42*u, "Disponibles para canjear en Codex · Hora local", 10*u, fill=t["sub"])
     close = (right-28*u, m+10*u, right, m+38*u)
     controls = {"close": (close, partial(_header_button, u=u, t=t, glyph="close",
                                          selected=False, motion=motion))}
     if not resets:
-        c.text(left, m+76*u, "Las cuentas todavía no informaron próximos reinicios.",
+        c.text(left, m+76*u, "Todavía no hay una cuenta de Codex para consultar.",
                10*u, fill=t["sub"])
-    for idx, (stamp, name, label) in enumerate(resets):
+    for idx, (name, label, deadline) in enumerate(resets):
         y = m+(59+idx*49)*u
         c.rrect(left, y, right, y+42*u, 6*u, fill=solid(bg, t["card"]))
-        name = c.fit(name, 11*u, "semibold", right-left-120*u)
+        deadline_width = c.textlen(deadline, 10*u, "semibold")
+        name_limit = right-left-deadline_width-30*u
+        name = c.fit(name, 11*u, "semibold", name_limit)
         c.text(left+10*u, y+13*u, name, 11*u, "semibold")
-        c.text(left+10*u, y+30*u, label, 9.5*u, fill=t["sub"])
-        deadline = dt.datetime.fromtimestamp(stamp).strftime("%d/%m · %H:%M")
-        c.text(right-10*u, y+21*u, deadline, 11*u, "semibold", anchor="rm")
+        c.text(left+10*u, y+30*u, c.fit(label, 9.5*u, "regular", name_limit), 9.5*u, fill=t["sub"])
+        c.text(right-10*u, y+21*u, deadline, 10*u, "semibold", anchor="rm")
     return c.img, {"close": close}, m, controls
 
 

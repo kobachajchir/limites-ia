@@ -1,5 +1,10 @@
 # Historial de cambios
 
+## [3.3.2] - 2026-11-28
+
+- El contador de la píldora usa los resets otorgados y disponibles para canje que informa Codex por cuenta.
+- El detalle muestra tipo y vencimiento cuando Codex los informa. Los reinicios programados conservan su lugar en el panel de límites.
+
 ## [3.3.1] - 2026-11-28
 
 - Tooltips del panel con el estado de actualización, el modo del Coordinador y la acción disponible.
