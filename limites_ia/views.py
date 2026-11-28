@@ -367,16 +367,18 @@ class PanelControls:
     def __init__(self, blank, buttons, theme, backdrop):
         self.blank, self.buttons, self.theme, self.backdrop = blank, buttons, theme, backdrop
         self.normal = blank.copy()
-        for name in buttons:
-            pos, tile = self._tile(name, False, 0)
+        for name, (_, draw) in buttons.items():
+            if draw is None:
+                continue
+            pos, tile = self.tile(name, False, 0)
             self.normal.paste(tile, pos)
 
-    def _tile(self, name, hover, amount):
+    def tile(self, name, hover, amount, **draw_options):
         (x1, y1, x2, y2), draw = self.buttons[name]
         x, y = floor(x1), floor(y1)
         bounds = (x, y, ceil(x2)+1, ceil(y2)+1)
         patch = C(bounds[2]-x, bounds[3]-y, self.theme)
-        draw(patch, (x1-x, y1-y, x2-x, y2-y), hover, amount)
+        draw(patch, (x1-x, y1-y, x2-x, y2-y), hover, amount, **draw_options)
         # Pintar sobre el color del panel conservando su alfa y el borde antialias.
         overlay = patch.image()
         color = overlay.convert("RGB")
@@ -391,7 +393,8 @@ class PanelControls:
     def patches(self, previous, hover, press, amount):
         current = {name for name in (hover, press if amount else None) if name in self.buttons}
         for name in current | previous:
-            yield self._tile(name, name == hover, amount if name == press else 0)
+            if self.buttons[name][1] is not None:
+                yield self.tile(name, name == hover, amount if name == press else 0)
 
 def with_backdrop(image, backdrop, margin, radius):
     """Instantánea desenfocada en RAM; sólo bajo el cuerpo redondeado, sin tapar sombra."""
@@ -404,7 +407,8 @@ def with_backdrop(image, backdrop, margin, radius):
 
 
 def panel(rows, t, u, now, last_refresh, hover_btn=None, press_btn=None, press_amount=0.0, motion=True,
-          *, coord_state=None, coord_pending=False, coord_button=False, controls=None):
+          *, coord_state=None, coord_pending=False, coord_button=False, controls=None,
+          mode_selection=None, pending_mode=None):
     side = coord_views.SIDE_WIDTH * u if coord_state is not None else 0
     w, h, W_, H_, m = panel_geometry(len(rows), u, coord_state is not None)
     p = 16 * u
@@ -444,7 +448,7 @@ def panel(rows, t, u, now, last_refresh, hover_btn=None, press_btn=None, press_a
            9.5 * u, fill=t["faint"], anchor="mm")
     if coord_state is not None:
         coord_views.sidebar(c, t, u, m, m, H_, coord_state, hover_btn, press_btn, press_amount,
-                            hits, coord_pending, controls)
+                            hits, coord_pending, controls, mode_selection, pending_mode)
     return c.img, hits, m
 
 

@@ -11,7 +11,7 @@ from . import coord_signal
 
 AGENTS = {'claude': 'Claude Code', 'codex': 'Codex', 'antigravity': 'Antigravity',
           'gemini-cli': 'Gemini CLI'}
-MODES = {'off': 'Apagado', 'auto': 'A pedido', 'on': 'Activo'}
+MODES = {'auto': 'A pedido', 'on': 'Activado', 'off': 'Desactivado'}
 STATES = {'running': 'En curso', 'queued': 'En cola', 'created': 'Preparando',
           'waiting_handoff': 'Espera entrega', 'done': 'Terminó', 'partial': 'Parcial',
           'failed': 'Falló', 'interrupted': 'Interrumpida', 'unknown': 'Sin confirmar'}

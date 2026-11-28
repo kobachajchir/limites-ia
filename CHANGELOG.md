@@ -1,5 +1,11 @@
 # Historial de cambios
 
+## [3.3.4] - 2026-11-28
+
+- Selector animado en una ranura para **A pedido**, **Activado** y **Desactivado**, con explicación y lista de corridas.
+- Los modos actualizan el bloque global de los agentes con la skill instalada. Se conserva el resto de sus reglas.
+- Ambos logos usan el color del estado. En ejecución, el brillo recorre la línea entre ellos del celeste al azul.
+
 ## [3.3.3] - 2026-11-28
 
 - Los logos del Coordinador se normalizan al mismo tamaño visible y se separan con un recorte alrededor del pensador, arriba y al frente.

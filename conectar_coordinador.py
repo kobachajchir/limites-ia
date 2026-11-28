@@ -1,12 +1,11 @@
-"""Instala el aviso opcional de Límites IA en la skill Coordinador existente."""
+"""Conecta avisos y reglas de modo a la skill Coordinador existente."""
 import argparse
 import os
-import re
 import shutil
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-SOURCE = ROOT / "limites_ia" / "coord_signal.py"
+MODULES = {"limites_ia_signal.py": "coord_signal.py", "limites_ia_modes.py": "coord_rules.py"}
 HOOK = """    # Límites IA: aviso opcional de ciclo de vida. El CLI sigue aunque el widget no esté.
     if "status" in kw:
         try:
@@ -33,6 +32,23 @@ NEW_QUEUE = '''        set_meta(run, status="queued")
         finally:
             err.close()
 '''
+MODE_ANCHOR = "def cmd_modo(a):\n"
+MODE_HOOK = '''    if a.estado:
+        try:
+            from limites_ia_modes import apply_mode
+        except ImportError:
+            pass
+        else:
+            try:
+                changed = apply_mode(a.estado, a.agent or list(registry()), agent_spec, expand, CONFIG_FILE)
+            except (OSError, ValueError) as exc:
+                die("No se pudo sincronizar el modo: %s" % exc)
+            for path in changed:
+                print("Regla global actualizada en", path)
+            print("Modo coordinador:", a.estado)
+            print("Abrí una sesión nueva en el agente para que tome el cambio.")
+            return 0
+'''
 
 
 def discover():
@@ -49,6 +65,11 @@ def prepare(path):
             raise ValueError("La versión de la skill en %s requiere revalidar el adaptador." % path)
         edited = edited.replace(ANCHOR, ANCHOR.removesuffix("    return m\n") + HOOK + "    return m\n")
         edited = edited.replace(OLD_QUEUE, NEW_QUEUE)
+    if MODE_HOOK not in edited:
+        if edited.count(MODE_ANCHOR) != 1:
+            raise ValueError("No se encontró un punto estable para sincronizar los modos en %s." % path)
+        edited = edited.replace(MODE_ANCHOR, MODE_ANCHOR + MODE_HOOK)
+        edited = edited.replace('"activa" if rule_active(ag)', '"presente" if rule_active(ag)')
     compile(edited, str(path), "exec")
     return edited, edited != original
 
@@ -59,10 +80,11 @@ def install(paths):
         raise FileNotFoundError("No se encontró coord.py de la skill Coordinador.")
     prepared = [(path, *prepare(path)) for path in candidates]
     for path, edited, changed in prepared:
-        module = path.with_name("limites_ia_signal.py")
-        temp_module = module.with_suffix(".tmp")
-        shutil.copyfile(SOURCE, temp_module)
-        os.replace(temp_module, module)
+        for filename, source in MODULES.items():
+            module = path.with_name(filename)
+            temp_module = module.with_suffix(".tmp")
+            shutil.copyfile(ROOT / "limites_ia" / source, temp_module)
+            os.replace(temp_module, module)
         if changed:
             backup = path.with_suffix(".py.limites-ia.bak")
             if not backup.exists():
@@ -70,7 +92,7 @@ def install(paths):
             temp = path.with_suffix(".tmp")
             temp.write_text(edited, encoding="utf-8", newline="\n")
             os.replace(temp, path)
-        print("Avisos instalados en", path)
+        print("Avisos y reglas instalados en", path)
 
 
 if __name__ == "__main__":

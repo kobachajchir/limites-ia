@@ -47,16 +47,15 @@ def _flow(c, x, y, width, h, state, t):
     off = not state.installed or (state.mode == 'off' and not state.active)
     fg = t['faint'] if off else t['text']
     p = h * .48
-    base = t['panel_bg']
     thinker, executor = state.pair
-    _provider(c, thinker, x+p, y, h*.48, t, fg, base)
+    color, target = state_colors(state, t['light'])
+    _paint_logo(c, thinker, x+p, y, h*.48, color)
     _icon(c, 'think', x+p*1.96, y+h*.18, h*.27, fg)
     _icon(c, 'execute', x+width-p*1.96, y+h*.18, h*.29, fg)
-    _provider(c, executor, x+width-p, y, h*.48, t, fg, base)
+    _paint_logo(c, executor, x+width-p, y, h*.48, target)
     a, b = x+2.65*p, x+width-2.65*p
     if b <= a:
         return
-    color, target = state_colors(state, t['light'])
     sy = y
     stroke = max(1, round(h*.06*c.SS))
     for i in range(18):
@@ -92,6 +91,12 @@ def _color_layer(mask, color):
     layer = Image.new('RGBA', mask.size, color)
     layer.putalpha(mask)
     return layer
+
+
+def _paint_logo(c, agent, x, y, size, color):
+    alpha = _logo_mask(agent, max(2, round(c.s(size))))
+    pos = round(c.s(x)-alpha.width/2), round(c.s(y)-alpha.height/2)
+    c.img.alpha_composite(_color_layer(alpha, color), pos)
 
 
 def _glow_mask(size, center, radius, alpha, blur):
@@ -141,13 +146,9 @@ def attach_pill(base, t, u, state, layout, phase=None):
     for center, color in ((front_pos, primary), (back_pos, secondary)):
         glow = _glow_mask(c.img.size, center, extent*.50, glow_alpha, extent*.24)
         c.img.alpha_composite(_color_layer(ImageChops.multiply(glow, surface), color))
-    back_ink = ui.blend(t['sub'], t['text'], .35)
-    if state.active:
-        back_ink = ui.blend(back_ink, secondary, .26)
-    c.img.alpha_composite(_color_layer(back, back_ink))
+    c.img.alpha_composite(_color_layer(back, secondary))
     c.img.paste((0, 0, 0, 0) if transparent else bg, (0, 0, *c.img.size), cut)
-    front_ink = ui.blend(t['text'], primary, .18) if state.active else t['text']
-    c.img.alpha_composite(_color_layer(front, front_ink))
+    c.img.alpha_composite(_color_layer(front, primary))
     c.d = ImageDraw.Draw(c.img, 'RGBA')
     rx, ry = cx+size*.64, cy-size*.51
     r = max(1.3, min(2, h*.053))
@@ -198,24 +199,55 @@ def activity_frame(base, bounds, activity, phase):
 
 
 SIDE_WIDTH = 250
-SIDE_MIN_H = 350
+SIDE_MIN_H = 386
+MODE_STRIP = 'coord:mode-strip'
+MODE_ORDER = tuple(coord.MODES)
+MODE_HELP = {
+    'auto': ('Se coordina sólo cuando pedís', 'trabajar con otro agente.'),
+    'on': ('Lee la skill al empezar tareas de varios', 'pasos. Las tareas simples quedan acá.'),
+    'off': ('Cada agente trabaja por su cuenta.', 'Las corridas en curso pueden terminar.'),
+}
 
 
-def _side_button(c, box, hover, amount, *, u, t, accent, label, selected, enabled):
+def _mode_track(c, box, _hover, _amount, *, u, t, selected, enabled, position=None):
+    from .views import solid
+    left, top, right, bottom = box
+    bg = t['panel_bg']
+    fill = solid(bg, t['button'])
+    c.rrect(*box, (bottom-top)/2, fill=fill, outline=solid(bg, t['track']))
+    width = (right-left-6*u)/len(MODE_ORDER)
+    index = selected if position is None else position
+    x = left+3*u+index*width
+    accent = (0, 75, 158, 255) if t['light'] else (146, 206, 255, 255)
+    selection = solid(bg, ui.with_alpha(accent, 46 if t['light'] else 64))
+    c.rrect(x, top+3*u, x+width, bottom-3*u, (bottom-top-6*u)/2, fill=selection)
+    for i, mode in enumerate(MODE_ORDER):
+        nearest = abs(i-index) < .5
+        color = accent if nearest else t['text'] if enabled else t['sub']
+        c.text(left+3*u+(i+.5)*width, (top+bottom)/2, coord.MODES[mode], 9.5*u,
+               'semibold', fill=color, anchor='mm')
+
+
+def draw_mode_patch(controls, selection):
+    return controls.tile(MODE_STRIP, False, 0, position=selection)
+
+
+def _side_button(c, box, hover, amount, *, u, t, accent, label, enabled):
     from .views import solid
     x1, y1, x2, y2 = box
     bg = t['panel_bg']
-    base = solid(bg, ui.with_alpha(accent, 44)) if selected else solid(bg, t['button'])
+    base = solid(bg, t['button'])
     if enabled and hover:
         base = solid(base, t['pill_hover'])
     if enabled and amount:
         base = ui.blend(base, solid(bg, ui.with_alpha(accent, 75)), amount)
     c.rrect(*box, 6*u, fill=base)
     c.text((x1+x2)/2, (y1+y2)/2, label, 10*u, 'semibold',
-           fill=accent if selected else t['text'] if enabled else t['sub'], anchor='mm')
+           fill=t['text'] if enabled else t['sub'], anchor='mm')
 
 
-def sidebar(c, t, u, x, y, h, state, hover, press, amount, hits, pending, controls=None):
+def sidebar(c, t, u, x, y, h, state, hover, press, amount, hits, pending, controls=None,
+            selection=None, pending_mode=None):
     from .views import solid
     x1, x2 = x+16*u, x+(SIDE_WIDTH-16)*u
     bg = t['panel_bg']
@@ -225,7 +257,8 @@ def sidebar(c, t, u, x, y, h, state, hover, press, amount, hits, pending, contro
              fill=solid(bg, t['track']), width=max(1, round(c.SS*u)))
     c.text(x1, y+21*u, 'Coordinador', 15*u, 'semibold')
     availability = ('Skill no instalada' if not state.installed else 'Guardando…' if pending else
-                    'Configuración no disponible' if state.error else coord.MODES[state.mode])
+                    'Configuración no disponible' if state.error else
+                    'En curso' if state.active else 'Sin corridas')
     c.text(x2, y+22*u, availability, 10*u, 'semibold',
            fill=state_colors(state, t['light'])[0], anchor='rm')
     card = solid(bg, t['card'])
@@ -238,10 +271,10 @@ def sidebar(c, t, u, x, y, h, state, hover, press, amount, hits, pending, contro
     c.text(left, y+105*u, 'Piensa', 9*u, fill=muted)
     c.text(right, y+105*u, 'Ejecuta', 9*u, fill=muted, anchor='rm')
 
-    def button(key, label, bx, by, width, selected=False):
+    def button(key, label, bx, by, width):
         box = bx, by, bx+width, by+26*u
         enabled = not pending and (state.installed or key == 'coord:settings')
-        draw = partial(_side_button, u=u, t=t, accent=accent, label=label, selected=selected, enabled=enabled)
+        draw = partial(_side_button, u=u, t=t, accent=accent, label=label, enabled=enabled)
         if controls is None:
             draw(c, box, key == hover, amount if key == press else 0)
         else:
@@ -249,17 +282,44 @@ def sidebar(c, t, u, x, y, h, state, hover, press, amount, hits, pending, contro
         if enabled:
             hits[key] = box
 
-    width = (x2-x1-8*u)/3
-    for i, (mode, label) in enumerate(coord.MODES.items()):
-        button('coord:'+mode, label, x1+i*(width+4*u), y+132*u, width, state.mode == mode)
-    button('coord:settings', 'Roles y carpetas…', x1, y+168*u, x2-x1)
-    activity = f'Actividad · {state.active} en curso' if state.active else 'Actividad reciente'
-    c.text(x1, y+211*u, activity, 11*u, 'semibold', fill=accent if state.active else t['text'])
+    enabled = state.installed and not pending
+    track = (x1, y+132*u, x2, y+165*u)
+    width = (x2-x1-6*u)/len(MODE_ORDER)
+    for i, mode in enumerate(MODE_ORDER):
+        item = 'coord:'+mode
+        cell = (x1+3*u+i*width, track[1], x1+3*u+(i+1)*width, track[3])
+        if enabled:
+            hits[item] = cell
+        if controls is not None:
+            controls[item] = (cell, None)  # zona de interacción de la ranura compartida
+    chosen = MODE_ORDER.index(state.mode) if selection is None else selection
+    draw = partial(_mode_track, u=u, t=t, enabled=enabled, selected=chosen)
+    if controls is None:
+        draw(c, track, False, 0)
+    else:
+        controls[MODE_STRIP] = (track, draw)
+
+    if pending_mode:
+        prefix = f'{coord.MODES[pending_mode]} · Guardando'
+        description = MODE_HELP[pending_mode]
+    elif not state.installed:
+        prefix = 'Skill no instalada'
+        description = ('Instalá Coordinador para elegir', 'cómo colaboran los agentes.')
+    else:
+        prefix = coord.MODES[state.mode]
+        description = MODE_HELP[state.mode]
+    c.text(x1, y+183*u, prefix, 10.5*u, 'semibold')
+    for i, line in enumerate(description):
+        c.text(x1, y+(199+i*13)*u, c.fit(line, 10*u, 'regular', x2-x1), 10*u, fill=muted)
+    button('coord:settings', 'Roles y carpetas…', x1, y+230*u, x2-x1)
+    activity = f'Corridas · {state.active} en curso' if state.active else 'Corridas recientes'
+    c.text(x1, y+271*u, activity, 11*u, 'semibold', fill=accent if state.active else t['text'])
     if not state.runs:
-        empty = 'Agregá una carpeta de trabajo' if not state.folders else 'No hay corridas en las carpetas'
-        c.text(x1, y+236*u, empty, 10*u, fill=muted)
+        c.text(x1, y+294*u, 'No hay corridas en curso.', 10*u, fill=muted)
+        if not state.folders:
+            c.text(x1, y+310*u, 'Agregá carpetas para ver su historial.', 9.5*u, fill=muted)
     for i, run in enumerate(state.runs):
-        row = y+(235+i*39)*u
+        row = y+(292+i*35)*u
         heading = ('Pensar · ' if run.role == 'consult' else 'Ejecutar · ') + coord.AGENTS[run.agent]
         label = coord.STATES[run.status]
         heading = c.fit(heading, 10*u, 'semibold', x2-x1-c.textlen(label, 9*u)-8*u)

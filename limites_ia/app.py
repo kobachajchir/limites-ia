@@ -18,6 +18,7 @@ from .widget import CalibrateDialog, ManualDialog, Settings, single_instance
 
 ANIM_MS = 190
 BUTTON_TIP_MS = 400
+MODE_SLIDE_SECONDS = .16
 
 
 class App:
@@ -69,6 +70,9 @@ class App:
         self.coord_hit = None
         self.coord_side = False
         self.coord_pending = False
+        self._coord_saving_mode = None
+        self._mode_slide = None
+        self._mode_after = None
         self.coord_reading = False
         self.coord_dialog = None
         self._coord_folder_state = self.coord_state
@@ -160,6 +164,9 @@ class App:
                 elif kind == "coord_notice":
                     self._receive_coord_notice(val)
                 elif kind == "coord_saved":
+                    position = self._mode_position()
+                    attempted_mode = self._coord_saving_mode
+                    self._coord_saving_mode = None
                     self.coord_pending = False
                     error, snapshot = val
                     if error:
@@ -167,6 +174,8 @@ class App:
                         messagebox.showerror("Coordinador", error, parent=self.coord_dialog or self.root)
                     if snapshot:
                         self._set_coord_state(*snapshot)
+                    if attempted_mode and attempted_mode != self.coord_state.mode:
+                        self._start_mode_slide(position, self.coord_state.mode)
                     if self.panel_open and not self.anim:
                         self.render_panel()
                 elif kind == "rows":
@@ -391,7 +400,11 @@ class App:
     def _save_coord(self, *, mode=None, roles=None):
         if not self.coord_script or self.coord_pending:
             return
+        position = self._mode_position()
+        self._coord_saving_mode = mode
         self.coord_pending = True
+        if mode:
+            self._start_mode_slide(position, mode)
         if self.panel_open and not self.anim:
             self.render_panel()
         script = self.coord_script
@@ -407,6 +420,40 @@ class App:
             self.q.put(("coord_saved", (error, (script, coordinator.read_state(script, folders)))))
 
         threading.Thread(target=save, daemon=True).start()
+
+    def _mode_position(self):
+        if self._mode_slide is None:
+            return coord_views.MODE_ORDER.index(self._coord_saving_mode or self.coord_state.mode)
+        start, end, started = self._mode_slide
+        progress = min(1, (time.monotonic()-started)/MODE_SLIDE_SECONDS)
+        return start + (end-start)*ui.ease_out(progress)
+
+    def _start_mode_slide(self, start, mode):
+        end = coord_views.MODE_ORDER.index(mode)
+        if self._mode_after is not None:
+            self.root.after_cancel(self._mode_after)
+            self._mode_after = None
+        self._mode_slide = (start, end, time.monotonic()) if self.motion and start != end else None
+        if self._mode_slide and self.panel_open and self.coord_side and not self.reset_panel:
+            self._mode_after = self.root.after(16, self._mode_frame)
+
+    def _mode_frame(self):
+        self._mode_after = None
+        if not self._mode_slide:
+            return
+        _, _, started = self._mode_slide
+        position = self._mode_position()
+        if time.monotonic()-started >= MODE_SLIDE_SECONDS:
+            self._mode_slide = None
+        controls = self._panel_controls
+        if not self.panel_open or not controls or coord_views.MODE_STRIP not in controls.buttons:
+            return
+        pos, tile = coord_views.draw_mode_patch(controls, position)
+        self.panel.patch_image(pos, tile)
+        if not self.anim:
+            self.panel.update(alpha=255*self.opacity)
+        if self._mode_slide:
+            self._mode_after = self.root.after(16, self._mode_frame)
 
     def _coord_settings(self):
         if self.coord_dialog:
@@ -532,7 +579,7 @@ class App:
     def _hover_panel_tip(self, x, y):
         controls = self._panel_controls
         button = next((name for name, (box, _) in controls.buttons.items()
-                       if self._hit_rect(box, x, y)), None) if controls else None
+                       if name != coord_views.MODE_STRIP and self._hit_rect(box, x, y)), None) if controls else None
         if button == self._panel_tip_button:
             return
         self._hide_panel_tip()
@@ -588,7 +635,8 @@ class App:
             img, self.panel_hits, self.panel_m = views.panel(
                 rows, self.t, self.panel_u, time.time(), self.last_refresh, motion=self.motion,
                 coord_state=self.coord_state if self.coord_side else None,
-                coord_pending=self.coord_pending, coord_button=True, controls=controls)
+                coord_pending=self.coord_pending, coord_button=True, controls=controls,
+                mode_selection=self._mode_position(), pending_mode=self._coord_saving_mode)
         x, y = self.panel_xy(img.width, img.height, self.panel_m)
         if capture:
             self._capture_backdrop(x, y, *img.size)

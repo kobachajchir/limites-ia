@@ -4,7 +4,7 @@ Widget para **Windows 11** que reúne el margen de uso de varias cuentas de IA e
 
 ![Panel con datos de demostración](docs/panel-demo.png)
 
-**Versión 3.3.3.** Proyecto independiente, sin afiliación con OpenAI, Anthropic o Google.
+**Versión 3.3.4.** Proyecto independiente, sin afiliación con OpenAI, Anthropic o Google.
 
 ## Qué muestra
 
@@ -56,7 +56,7 @@ La hora corresponde a la zona horaria local de Windows, en formato 24 h. Ejemplo
 
 ## Coordinador
 
-La sección junto a los anillos muestra dos logos del mismo tamaño visible. El **pensador va arriba y delante** y el **ejecutor abajo y detrás**. La separación deja ver el fondo en el tema transparente y usa el color del tema en claro y oscuro. En reposo, el halo verde indica conexión disponible y el rojizo indica Coordinador apagado o no disponible. El círculo verde indica **A pedido**, y el punto verde sólido indica **Activo**. Durante una corrida, el halo se desplaza del pensador en celeste hacia el ejecutor en azul. Con movimiento reducido, ambos colores quedan fijos.
+La sección junto a los anillos muestra dos logos del mismo tamaño visible. El **pensador va arriba y delante** y el **ejecutor abajo y detrás**. La separación deja ver el fondo en el tema transparente y usa el color del tema en claro y oscuro. En reposo, ambos logos son verdes con el Coordinador disponible y rojizos si está desactivado o no disponible. Durante una corrida, el halo se desplaza del pensador en celeste hacia el ejecutor en azul. Con movimiento reducido, ambos colores quedan fijos.
 
 Hacé clic en los logos superpuestos o en la flecha del encabezado para abrir el panel lateral. En **Roles y carpetas…**, elegí dos agentes distintos y, si querés conservar acceso al historial, agregá la raíz de cada proyecto que contiene `.coord`. El lateral muestra hasta tres corridas con prioridad para las activas.
 
@@ -72,11 +72,11 @@ El panel usa el CLI de la skill para guardar roles y cambiar los modos globales:
 
 | Modo | Cuándo se coordina |
 | --- | --- |
-| Apagado | Deshabilita nuevas delegaciones según la política de la skill. |
 | A pedido | La skill coordina cuando lo pedís en el chat. |
-| Activo | La skill también se aplica a tareas no triviales bajo sus reglas. |
+| Activado | Los agentes leen la skill al empezar tareas de varios pasos. |
+| Desactivado | Cada agente trabaja por su cuenta. Las corridas que ya arrancaron pueden terminar. |
 
-El modo **Activo** puede agregar reglas globales en los agentes que tienen la skill instalada. **A pedido** y **Apagado** pueden quitarlas. Abrí una sesión nueva en el agente para que lea el cambio. Una corrida en curso conserva su ejecución al cambiar el modo.
+El selector muestra debajo la explicación del modo elegido y las corridas. Con el adaptador de la versión 3.3.4, los tres modos actualizan un bloque en las reglas globales de los agentes que tienen la skill instalada. Se conserva el resto de cada archivo. Abrí una sesión nueva para que el agente lea el cambio. La app recibe avisos de la skill, sin acceso a las conversaciones del IDE.
 
 La integración admite los agentes registrados en la skill actual, **Claude Code, Codex, Antigravity y Gemini CLI**. Para usar ChatGPT web como pensador, prepará el plan allí y pasalo al agente que va a ejecutarlo. El widget podrá observar esa ejecución si se inicia con la skill en una carpeta configurada. El navegador no expone una corrida de planificación a la skill. Cambiar roles no cambia la cuenta, el plan ni el workspace autenticado en cada agente.
 

@@ -22,6 +22,9 @@ os.environ["AGENT_COORD_HOME"] = str(out / "skill")
 skill_config = Path(os.environ["AGENT_COORD_HOME"]) / "config.json"
 skill_config.parent.mkdir(exist_ok=True)
 skill_config.write_text('{"mode":"auto","thinker":"claude","executor":"codex"}', encoding="utf-8")
+skill_stub = out / "coord-test.py"
+skill_stub.touch()
+os.environ["LIMITES_IA_COORD_SCRIPT"] = str(skill_stub)
 project = out / "Proyecto demo"
 run_folder = project / ".coord" / "demo-01"
 run_folder.mkdir(parents=True, exist_ok=True)
@@ -35,6 +38,13 @@ core.save_config = lambda cfg: None
 app.winshell.Tray = lambda *a, **kw: None
 app.App.refresh = lambda self: None
 a = app.App()
+# El cursor real puede entrar o salir de la ventana durante una prueba de hover
+# sintético. Conservar la ruta Win32 de clics y el leave tardío inyectado abajo.
+native_panel_event = a.panel.on_event
+def panel_test_events(kind, x, y):
+    if kind not in ('move', 'leave') or (kind, x, y) == ('leave', 7, 0):
+        native_panel_event(kind, x, y)
+a.panel.on_event = panel_test_events
 now = time.time()
 a.rows = [dict(account=dict(name=name, type=kind, color='#10a37f'), data={
     '5h': dict(used_pct=36, resets_at=now+7200, source='exacto'),
@@ -68,6 +78,13 @@ def send(msg, name='close', outside=False):
 def hover(name):
     x1, y1, x2, y2 = a._panel_controls.buttons[name][0]
     a.panel_event('move', int((x1+x2)/2), int((y1+y2)/2))
+
+def test_mode_change(script, mode=None, roles=None):
+    # Guardado deliberadamente más lento que la animación, sin editar reglas reales.
+    time.sleep(.22)
+    cfg = json.loads(skill_config.read_text(encoding='utf-8'))
+    cfg['mode'] = mode
+    skill_config.write_text(json.dumps(cfg), encoding='utf-8')
 def outside():
     a.uit.outside_at(-30000,-30000)
 def scenarios():
@@ -78,7 +95,7 @@ def scenarios():
     send(0x201); yield 100
     check('Presión visible', a.press_amount>.65 and a.press_btn=='close')
     send(0x202); yield 350
-    ui.user32.PostMessageW(a.panel.hwnd,0x2a3,0,0); yield 150
+    ui.user32.PostMessageW(a.panel.hwnd,0x2a3,0,7); yield 150
     a.render_panel(); a.keep_top(); a.tick(); yield 100
     closed('X + leave tardío + render/tick/keep_top')
 
@@ -155,6 +172,20 @@ def scenarios():
           'coord:auto' not in a.panel_hits)
     a.coord_pending = False
     a.render_panel()
+    original_change = coordinator.change
+    coordinator.change = test_mode_change
+    a.motion = True
+    labels = [coordinator.MODES[mode] for mode in coord_views.MODE_ORDER]
+    check('Orden de los tres modos en una misma ranura',
+          labels == ['A pedido', 'Activado', 'Desactivado'] and
+          coord_views.MODE_STRIP in a._panel_controls.buttons)
+    a._save_coord(mode='off')
+    check('Selector se anima desde el modo visible', a._mode_slide is not None and a._coord_saving_mode == 'off')
+    yield 420
+    check('Selector se asienta en el modo confirmado',
+          a.coord_state.mode == 'off' and a._mode_position() == 2 and a._mode_after is None)
+    a._save_coord(mode='auto'); yield 420
+    coordinator.change = original_change
     hover('refresh'); yield app.BUTTON_TIP_MS+100
     check('Actualizar tiene tooltip', a.panel_tipw.visible and a._panel_tip_key[1] == 'Actualizar límites')
     a._refresh_jobs = 1
