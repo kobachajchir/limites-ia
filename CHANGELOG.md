@@ -8,6 +8,7 @@
 - La animación tiene un único temporizador cancelable, reloj monotónico y transición desde el alfa/posición actuales al interrumpir el cierre.
 - Los renders de hover no restablecen alfa y posición durante una transición.
 - Soltar el botón fuera de su área o perder captura cancela la acción.
+- El lanzador conserva la configuración de instalaciones virtualizadas por apps empaquetadas sin cambiar la carpeta de dependencias de Python.
 
 ### Agregado
 

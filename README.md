@@ -37,7 +37,7 @@ Instalación por usuario, con acceso directo en Inicio:
 .\instalar.ps1 -Conectar -Inicio
 ```
 
-El instalador copia el código a `%LOCALAPPDATA%\LimitesIA`. No requiere administrador. Desde aplicaciones empaquetadas, Windows puede redirigir esa ruta a `Packages\<aplicación>\LocalCache\Local\LimitesIA`; elegí una única instalación y no borres tu configuración.
+El instalador copia el código a `%LOCALAPPDATA%\LimitesIA`. No requiere administrador. Desde aplicaciones empaquetadas, Windows puede redirigir esa ruta a `Packages\<aplicación>\LocalCache\Local\LimitesIA`; elegí una única instalación y no borres tu configuración. El lanzador reconoce ese caso y reutiliza la configuración existente de `LocalCache\Roaming`, conservando la ruta normal de las dependencias de Python.
 
 ## Uso y personalización
 
