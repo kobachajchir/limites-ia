@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from PIL import Image, ImageChops, ImageGrab
-from limites_ia import app, coord_signal, coordinator, coord_views, core, ui, views
+from limites_ia import app, coord_models, coord_signal, coordinator, coord_views, core, ui, views
 
 # Evita que el IPC de prueba se cruce con el widget que usa la persona.
 coord_signal.WINDOW_TITLE += f'.test.{os.getpid()}'
@@ -25,6 +25,14 @@ skill_config.write_text('{"mode":"auto","thinker":"claude","executor":"codex"}',
 skill_stub = out / "coord-test.py"
 skill_stub.touch()
 os.environ["LIMITES_IA_COORD_SCRIPT"] = str(skill_stub)
+codex_home = out / "codex-home"
+codex_home.mkdir(exist_ok=True)
+os.environ["CODEX_HOME"] = str(codex_home)
+(codex_home / "models_cache.json").write_text(json.dumps({"models": [
+    {"slug": "gpt-prueba-equilibrado", "visibility": "list",
+     "supported_reasoning_levels": [{"effort": "medium"}, {"effort": "high"}]},
+    {"slug": "gpt-prueba-rapido", "visibility": "list", "supported_reasoning_levels": [{"effort": "low"}]},
+]}), encoding="utf-8")
 project = out / "Proyecto demo"
 run_folder = project / ".coord" / "demo-01"
 run_folder.mkdir(parents=True, exist_ok=True)
@@ -79,11 +87,15 @@ def hover(name):
     x1, y1, x2, y2 = a._panel_controls.buttons[name][0]
     a.panel_event('move', int((x1+x2)/2), int((y1+y2)/2))
 
-def test_mode_change(script, mode=None, roles=None):
+def test_mode_change(script, mode=None, roles=None, profile=None):
     # Guardado deliberadamente más lento que la animación, sin editar reglas reales.
     time.sleep(.22)
     cfg = json.loads(skill_config.read_text(encoding='utf-8'))
-    cfg['mode'] = mode
+    if profile:
+        agent, model, effort = profile
+        cfg.setdefault('agents', {})[agent] = {'model': model, 'reasoning_effort': effort}
+    else:
+        cfg['mode'] = mode
     skill_config.write_text(json.dumps(cfg), encoding='utf-8')
 def outside():
     a.uit.outside_at(-30000,-30000)
@@ -187,6 +199,26 @@ def scenarios():
     check('Selector se asienta en el modo confirmado',
           a.coord_state.mode == 'off' and a._mode_position() == 2 and a._mode_after is None)
     a._save_coord(mode='auto'); yield 420
+    for role, agent, choice, level, title in (
+        ('think', 'claude', 'opus', 'Alto', 'Piensa · Claude Code'),
+        ('execute', 'codex', 'gpt-prueba-rapido', 'Bajo', 'Ejecuta · Codex'),
+    ):
+        key = f'coord:profile:{role}:{agent}'
+        send(0x201, key); send(0x202, key); yield 160
+        check('El icono abre ajustes del agente: '+agent, a.coord_dialog is not None and a.coord_dialog.title() == title)
+        body = a.coord_dialog.winfo_children()[0]
+        model, effort = [child for child in body.winfo_children() if child.winfo_class() == 'TCombobox']
+        check('El selector lista el modelo esperado: '+agent, choice in model.cget('values'))
+        model.set(choice)
+        opts = effort.cget('values')
+        check('El razonamiento sigue las capacidades del modelo: '+agent,
+              level in opts and (agent != 'codex' or 'Alto' not in opts))
+        effort.set(level)
+        next(child for child in body.winfo_children()
+             if child.winfo_class() == 'TButton' and child.cget('text') == 'Guardar').invoke()
+        yield 500
+        check('El ajuste vuelve del almacén global: '+agent,
+              a.coord_state.profile(agent) == coord_models.Profile(choice, 'high' if agent == 'claude' else 'low'))
     coordinator.change = original_change
     hover('refresh'); yield app.BUTTON_TIP_MS+100
     check('Actualizar tiene tooltip', a.panel_tipw.visible and a._panel_tip_key[1] == 'Actualizar límites')

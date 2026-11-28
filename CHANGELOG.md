@@ -1,5 +1,10 @@
 # Historial de cambios
 
+## [3.3.8] - 2026-11-28
+
+- Los iconos **Piensa** y **Ejecuta** abren la elección de modelo y razonamiento del agente mostrado.
+- Las preferencias se guardan en el Coordinador. Las próximas corridas de Codex y Claude Code las pasan a su CLI y los traspasos manuales a Antigravity indican qué seleccionar en el IDE.
+
 ## [3.3.7] - 2026-11-28
 
 - Saldo de resets otorgados por cuenta en las tarjetas de Codex, con acceso a su tipo y vencimiento.

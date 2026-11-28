@@ -7,7 +7,7 @@ import sys
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
-from . import coord_chat, coord_signal
+from . import coord_chat, coord_models, coord_signal
 
 AGENTS = {'claude': 'Claude Code', 'codex': 'Codex', 'antigravity': 'Antigravity',
           'gemini-cli': 'Gemini CLI'}
@@ -64,6 +64,10 @@ class State:
     error: bool = False
     running_ids: frozenset[str] = frozenset()
     observed: tuple[Run, ...] = ()
+    profiles: tuple[tuple[str, coord_models.Profile], ...] = ()
+
+    def profile(self, agent):
+        return dict(self.profiles).get(agent, coord_models.Profile())
 
     @property
     def pair(self):
@@ -213,6 +217,9 @@ def read_state(script, folders, config_path=None, process_alive=_process_alive):
     config_error = config_path.is_file() and not config
     mode, thinker, executor = (config.get(key, default) for key, default in
                                (('mode', 'auto'), ('thinker', 'claude'), ('executor', 'codex')))
+    agent_config = config.get('agents')
+    profiles = tuple((agent, coord_models.preference(agent, agent_config.get(agent))) for agent in AGENTS
+                     if isinstance(agent_config, dict) and agent in agent_config)
     runs = []
     for folder in folders:
         project = Path(folder)
@@ -261,22 +268,27 @@ def read_state(script, folders, config_path=None, process_alive=_process_alive):
     return State(bool(script), known(mode, MODES, 'auto'),
                  known(thinker, AGENTS, 'claude'), known(executor, AGENTS, 'codex'),
                  len(folders), tuple(ordered[:3]), sum(run.status == 'running' for run in ordered),
-                 config_error, frozenset(run.id for run in ordered if run.status == 'running'), tuple(ordered))
+                 config_error, frozenset(run.id for run in ordered if run.status == 'running'), tuple(ordered), profiles)
 
 
-def change(script, mode=None, roles=None):
+def change(script, mode=None, roles=None, profile=None):
     """Pasa exclusivamente opciones validadas al CLI instalado de la skill."""
-    if not script or (mode is None) == (roles is None):
+    if not script or sum(item is not None for item in (mode, roles, profile)) != 1:
         raise ValueError('Se requiere la skill y un cambio de configuración.')
     if mode is not None:
         if mode not in MODES:
             raise ValueError('Modo de coordinación inválido.')
         args = ['modo', mode]
-    else:
+    elif roles is not None:
         thinker, executor = roles
         if thinker not in AGENTS or executor not in AGENTS or thinker == executor:
             raise ValueError('Elegí dos agentes distintos.')
         args = ['config', '--thinker', thinker, '--executor', executor]
+    else:
+        agent, model, effort = profile
+        if agent not in AGENTS or not coord_models.valid_model(model) or not coord_models.valid_effort(agent, effort):
+            raise ValueError('Modelo o nivel de razonamiento inválido.')
+        args = ['config', '--model', f'{agent}={model}', '--effort', f'{agent}={effort}']
     python = Path(sys.executable)
     if python.name.lower() == 'pythonw.exe':
         python = python.with_name('python.exe')

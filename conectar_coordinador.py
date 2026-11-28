@@ -6,7 +6,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 MODULES = {"limites_ia_signal.py": "coord_signal.py", "limites_ia_modes.py": "coord_rules.py",
-           "limites_ia_chat.py": "coord_chat.py"}
+           "limites_ia_chat.py": "coord_chat.py", "limites_ia_models.py": "coord_models.py"}
 HOOK = """    # Límites IA: aviso opcional de ciclo de vida. El CLI sigue aunque el widget no esté.
     if "status" in kw:
         try:
@@ -148,6 +148,36 @@ CHAT_EDITS = (
      '    sp = sub.add_parser("wait", help="esperar una corrida")\n'),
 )
 
+MODEL_IMPORT = 'from limites_ia_models import effort_args, preference, valid_effort\n'
+MODEL_EDITS = (
+    (CHAT_IMPORT, CHAT_IMPORT + MODEL_IMPORT),
+    ('    model = opts.get("model")\n',
+     '    model = opts.get("model")\n'
+     '    effort = effort_args(driver, opts.get("reasoning_effort"))\n'),
+    ('        return cmd + extra + ["-"], "stdin", last\n',
+     '        return cmd + extra + effort + ["-"], "stdin", last\n'),
+    ('        return cmd + extra, "stdin", None\n',
+     '        return cmd + extra + effort, "stdin", None\n'),
+    ('    print("Después: coord wait %s" % rid)\n',
+     '    profile = preference(m["agent"], agent_opts(load_config(), m["agent"]))\n'
+     '    if profile.model or profile.effort:\n'
+     '        print("Elegí en el selector del IDE: modelo %s · razonamiento %s" %\n'
+     '              (profile.model or "predeterminado", profile.effort or "predeterminado"))\n'
+     '    print("Después: coord wait %s" % rid)\n'),
+    ('    if changed:\n        save_json(CONFIG_FILE, user)\n    cfg = load_config()\n',
+     '    for kv in a.effort or []:\n'
+     '        ag, sep, effort = kv.partition("=")\n'
+     '        agent_spec(ag)\n'
+     '        if not sep or not valid_effort(ag, effort):\n'
+     '            die("Nivel de razonamiento inválido para %s" % ag)\n'
+     '        user.setdefault("agents", {}).setdefault(ag, {})["reasoning_effort"] = effort or None\n'
+     '        changed = True\n'
+     '    if changed:\n        save_json(CONFIG_FILE, user)\n    cfg = load_config()\n'),
+    ('    sp.add_argument("--model", action="append", metavar="AGENTE=MODELO")\n',
+     '    sp.add_argument("--model", action="append", metavar="AGENTE=MODELO")\n'
+     '    sp.add_argument("--effort", action="append", metavar="AGENTE=NIVEL")\n'),
+)
+
 
 def discover():
     home = Path.home()
@@ -174,11 +204,13 @@ def prepare(path):
             raise ValueError("No se encontró un punto estable para sincronizar los modos en %s." % path)
         edited = edited.replace(MODE_ANCHOR, MODE_ANCHOR + MODE_HOOK)
         edited = edited.replace('"activa" if rule_active(ag)', '"presente" if rule_active(ag)')
-    if CHAT_IMPORT not in edited:
-        for before, after in CHAT_EDITS:
-            if edited.count(before) != 1:
-                raise ValueError("No se pudo conectar los chats en %s (%s)." % (path, before.strip().splitlines()[0]))
-            edited = edited.replace(before, after)
+    for marker, edits in ((CHAT_IMPORT, CHAT_EDITS), (MODEL_IMPORT, MODEL_EDITS)):
+        if marker not in edited:
+            for before, after in edits:
+                if edited.count(before) != 1:
+                    raise ValueError("No se pudo conectar el adaptador en %s (%s)." %
+                                     (path, before.strip().splitlines()[0]))
+                edited = edited.replace(before, after)
     compile(edited, str(path), "exec")
     return edited, edited != original
 
@@ -211,7 +243,7 @@ def install(paths):
                 temp = skill.with_suffix(".md.tmp")
                 temp.write_text(content.rstrip() + "\n\n" + SKILL_CHAT, encoding="utf-8", newline="\n")
                 os.replace(temp, skill)
-        print("Avisos, reglas y chats instalados en", path)
+        print("Integración del Coordinador instalada en", path)
 
 
 if __name__ == "__main__":

@@ -73,6 +73,13 @@ def _flow(c, x, y, width, h, state, t):
         c.d.line(c.box(b-h*.14, sy+offset, b, sy), fill=target, width=stroke)
 
 
+def _profile_target(c, box, hover, pressed, *, u, t):
+    if hover or pressed:
+        from .views import solid
+        accent = ui.with_alpha(t['text'], 50 + round(50*pressed))
+        c.rrect(*box, 6*u, outline=solid(t['panel_bg'], accent), width=u)
+
+
 @lru_cache(maxsize=32)
 def _logo_mask(agent, extent):
     # El cuadro de un PNG puede tener márgenes distintos por marca. Medir la
@@ -347,8 +354,20 @@ def sidebar(c, t, u, x, y, h, state, hover, press, amount, hits, pending, contro
     _flow(c, left, y+63*u, right-left, 34*u, state, t)
     c.text(left, y+89*u, coord.AGENTS[think], 10*u, 'semibold')
     c.text(right, y+89*u, coord.AGENTS[execute], 10*u, 'semibold', anchor='rm')
-    c.text(left, y+105*u, 'Piensa', 9*u, fill=muted)
-    c.text(right, y+105*u, 'Ejecuta', 9*u, fill=muted, anchor='rm')
+    picker = state.installed and not state.error
+    c.text(left, y+105*u, 'Piensa ▾' if picker else 'Piensa', 9*u, fill=muted)
+    c.text(right, y+105*u, 'Ejecuta ▾' if picker else 'Ejecuta', 9*u, fill=muted, anchor='rm')
+    if picker and not pending:
+        draw = partial(_profile_target, u=u, t=t)
+        for role, agent, outer, inner in (('think', think, x1+4*u, x1+99*u),
+                                          ('execute', execute, x2-99*u, x2-4*u)):
+            key = f'coord:profile:{role}:{agent}'
+            box = (outer, y+46*u, inner, y+116*u)
+            hits[key] = box
+            if controls is None:
+                draw(c, box, key == hover, amount if key == press else 0)
+            else:
+                controls[key] = (box, draw)
 
     def button(key, label, bx, by, width):
         box = bx, by, bx+width, by+26*u

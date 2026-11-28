@@ -4,7 +4,7 @@ Widget para **Windows 11** que reúne el margen de uso de varias cuentas de IA e
 
 ![Panel con datos de demostración](docs/panel-demo.png)
 
-**Versión 3.3.7.** Proyecto independiente, sin afiliación con OpenAI, Anthropic o Google.
+**Versión 3.3.8.** Proyecto independiente, sin afiliación con OpenAI, Anthropic o Google.
 
 ## Qué muestra
 
@@ -62,6 +62,8 @@ La hora corresponde a la zona horaria local de Windows, en formato 24 h. Ejemplo
 La sección junto a los anillos muestra dos logos del mismo tamaño visible. El **pensador va arriba y delante** y el **ejecutor abajo y detrás**. La separación deja ver el fondo en el tema transparente y usa el color del tema en claro y oscuro. En reposo, ambos logos usan el color del modo: amarillo para **A pedido**, verde para **Activado** y rojo para **Desactivado** o sin disponibilidad. Durante una corrida, el halo se desplaza del pensador en celeste hacia el ejecutor en azul. Con movimiento reducido, ambos colores quedan fijos.
 
 Hacé clic en los logos superpuestos o en la flecha del encabezado para abrir el panel lateral. En **Roles y carpetas…**, elegí los valores predeterminados de quién piensa y quién ejecuta. Las corridas en vivo llegan solas desde la skill. Para recuperar corridas anteriores, agregá la raíz de cada proyecto que contiene `.coord`. El plan y la orden de la skill siguen eligiendo el directorio de trabajo.
+
+Hacé clic en **Piensa** o **Ejecuta** para elegir el modelo y el nivel de razonamiento del agente que aparece en ese rol. **Predeterminado del agente** conserva las preferencias normales de su CLI. Codex usa el catálogo de modelos que guarda su cliente para la cuenta activa. Claude Code admite sus alias y también permite escribir un ID. Para el traspaso manual a Antigravity, elegí las preferencias guardadas en el selector del IDE antes de enviar el encargo. Gemini CLI permite elegir el modelo y su nivel se configura en ese cliente. Si actualizás desde una versión anterior, volvé a ejecutar `conectar_coordinador.py`.
 
 **Comunicación entre IAs**, debajo de las corridas, cuenta los mensajes registrados y muestra el porcentaje de palabras enviadas por cada agente. Los tokens informados son los totales de corrida e incluyen contexto y trabajo. El panel no calcula tokens exclusivos de comunicación ni costos de facturación. La lista abarca las corridas observadas durante la sesión y hasta 24 corridas recientes por carpeta seleccionada.
 

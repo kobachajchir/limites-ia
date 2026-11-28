@@ -13,7 +13,7 @@ import tkinter as tk
 from tkinter import filedialog, ttk
 from pathlib import Path
 
-from . import coordinator, coord_chat, coord_views, core, ui, views, winshell
+from . import coordinator, coord_chat, coord_models, coord_views, core, ui, views, winshell
 from .widget import CalibrateDialog, ManualDialog, Settings, single_instance
 
 ANIM_MS = 190
@@ -474,7 +474,7 @@ class App:
         self._reset_account = account
         self.open_panel()
 
-    def _save_coord(self, *, mode=None, roles=None):
+    def _save_coord(self, *, mode=None, roles=None, profile=None):
         if not self.coord_script or self.coord_pending:
             return
         position = self._mode_position()
@@ -490,7 +490,7 @@ class App:
         def save():
             error = None
             try:
-                coordinator.change(script, mode=mode, roles=roles)
+                coordinator.change(script, mode=mode, roles=roles, profile=profile)
             except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired):
                 error = ("No se pudo guardar el cambio. Revisá la instalación de la skill "
                          "y su configuración global.")
@@ -610,6 +610,78 @@ class App:
         win.bind("<Escape>", lambda _event: dismiss())
         win.lift()
 
+    def _coord_profile(self, role, agent):
+        if self.coord_dialog:
+            self.coord_dialog.lift()
+            return
+        if not self.coord_script or self.coord_pending:
+            return
+        win = self.coord_dialog = tk.Toplevel(self.root)
+        role_label = "Piensa" if role == "think" else "Ejecuta"
+        win.title(f"{role_label} · {coordinator.AGENTS[agent]}")
+        win.resizable(False, False)
+        body = ttk.Frame(win, padding=16)
+        body.pack(fill="both", expand=True)
+        body.columnconfigure(1, weight=1)
+        default = "Predeterminado del agente"
+        profile = self.coord_state.profile(agent)
+        catalog = coord_models.catalog_for(agent)
+        labels = coord_models.EFFORT_LABELS
+        by_label = {label: value for value, label in labels.items()}
+        model = tk.StringVar(win, value=profile.model or default)
+        effort = tk.StringVar(win, value=labels.get(profile.effort, default))
+        status = tk.StringVar(win)
+        ttk.Label(body, text="Modelo").grid(row=0, column=0, sticky="w", pady=4)
+        model_box = ttk.Combobox(body, textvariable=model, values=(default, *catalog), width=32)
+        model_box.grid(row=0, column=1, sticky="ew", padx=(12, 0))
+        ttk.Label(body, text="Razonamiento").grid(row=1, column=0, sticky="w", pady=4)
+        effort_box = ttk.Combobox(body, textvariable=effort, state="readonly")
+        effort_box.grid(row=1, column=1, sticky="ew", padx=(12, 0))
+        help_text = {
+            "antigravity": "Elegí estas preferencias en el selector de Antigravity antes de enviar el encargo.",
+            "gemini-cli": "El modelo se aplica a futuras corridas. El razonamiento se ajusta desde Gemini CLI.",
+        }.get(agent, "Se aplica a las próximas corridas del Coordinador. Podés escribir el ID de otro modelo.")
+        ttk.Label(body, text=help_text, wraplength=360, justify="left").grid(
+            row=2, column=0, columnspan=2, sticky="w", pady=(10, 4))
+        ttk.Label(body, textvariable=status, wraplength=360).grid(row=3, column=0, columnspan=2, sticky="w")
+
+        def current_model():
+            value = model.get().strip()
+            return "" if value == default else value
+
+        def refresh_efforts(*_):
+            picked = current_model()
+            levels = coord_models.levels_for(agent, picked, catalog)
+            if picked == profile.model and profile.effort and profile.effort not in levels:
+                levels = (*levels, profile.effort)
+            choices = (default, *(labels[level] for level in levels))
+            effort_box.configure(values=choices, state="readonly" if levels else "disabled")
+            if effort.get() not in choices:
+                effort.set(default)
+
+        def dismiss():
+            self.coord_dialog = None
+            win.destroy()
+
+        def save():
+            picked = current_model()
+            if not coord_models.valid_model(picked):
+                status.set("Ingresá un ID de modelo válido o elegí el predeterminado.")
+                return
+            level = by_label.get(effort.get(), "")
+            if coord_models.Profile(picked, level) != profile:
+                self._save_coord(profile=(agent, picked, level))
+            dismiss()
+
+        model.trace_add("write", refresh_efforts)
+        refresh_efforts()
+        ttk.Button(body, text="Cancelar", command=dismiss).grid(row=4, column=0, sticky="w", pady=(8, 0))
+        ttk.Button(body, text="Guardar", command=save).grid(row=4, column=1, sticky="e", pady=(8, 0))
+        win.protocol("WM_DELETE_WINDOW", dismiss)
+        win.bind("<Escape>", lambda _event: dismiss())
+        win.attributes("-topmost", True)
+        win.lift()
+
     def _coord_settings(self):
         if self.coord_dialog:
             self.coord_dialog.lift()
@@ -724,6 +796,9 @@ class App:
             return "Plegar comunicación" if self._comm_open else "Ver comunicación entre agentes"
         if button and button.startswith("coord:run:"):
             return "Ver el proyecto y el chat de esta corrida"
+        if button and button.startswith("coord:profile:"):
+            agent = button.rsplit(":", 1)[-1]
+            return "Configurar modelo y razonamiento · " + coordinator.AGENTS[agent]
         if button and button.startswith("coord:"):
             if not self.coord_state.installed:
                 return "Instalá la skill Coordinador para cambiar el modo"
@@ -1059,6 +1134,9 @@ class App:
                 self._toggle_communication()
             elif btn and btn.startswith("coord:run:"):
                 self._show_coord_chat(btn.removeprefix("coord:run:"))
+            elif btn and btn.startswith("coord:profile:"):
+                _, _, role, agent = btn.split(":")
+                self._coord_profile(role, agent)
             elif btn and btn.startswith("coord:"):
                 mode = btn.split(":", 1)[1]
                 if mode != self.coord_state.mode:
