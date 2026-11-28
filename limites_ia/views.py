@@ -301,11 +301,11 @@ class PanelCanvas(C):
     SS = 1  # fuentes rasterizadas a la resolución final; los botones mantienen 2x
 
 
-def panel_geometry(row_count, u, sidebar):
+def panel_geometry(row_count, u, sidebar, communication=False):
     body_w = PANEL_W + (coord_views.SIDE_WIDTH if sidebar else 0)
     body_h = 98 + row_count * 120
     if sidebar:
-        body_h = max(body_h, coord_views.SIDE_MIN_H)
+        body_h = max(body_h, coord_views.communication_layout(sidebar, communication)[2])
     return int((body_w + 2*M)*u), int((body_h + 2*M)*u), body_w*u, body_h*u, M*u
 
 
@@ -408,9 +408,9 @@ def with_backdrop(image, backdrop, margin, radius):
 
 def panel(rows, t, u, now, last_refresh, hover_btn=None, press_btn=None, press_amount=0.0, motion=True,
           *, coord_state=None, coord_pending=False, coord_button=False, controls=None,
-          mode_selection=None, pending_mode=None):
+          mode_selection=None, pending_mode=None, comm_reveal=0, comm_layout=False):
     side = coord_views.SIDE_WIDTH * u if coord_state is not None else 0
-    w, h, W_, H_, m = panel_geometry(len(rows), u, coord_state is not None)
+    w, h, W_, H_, m = panel_geometry(len(rows), u, coord_state, comm_layout)
     p = 16 * u
     head = 56 * u
     rh, gap = 112 * u, 8 * u
@@ -448,7 +448,7 @@ def panel(rows, t, u, now, last_refresh, hover_btn=None, press_btn=None, press_a
            9.5 * u, fill=t["faint"], anchor="mm")
     if coord_state is not None:
         coord_views.sidebar(c, t, u, m, m, H_, coord_state, hover_btn, press_btn, press_amount,
-                            hits, coord_pending, controls, mode_selection, pending_mode)
+                            hits, coord_pending, controls, mode_selection, pending_mode, comm_reveal, comm_layout)
     return c.img, hits, m
 
 
@@ -542,6 +542,18 @@ def button_tip(text, t, u):
             outline=solid(background, t["track"]))
     c.text(margin+padding, margin+h/2, text, font_px, "semibold")
     return c.image(), margin
+
+
+def anchor_preview(image, theme, progress):
+    if not progress:
+        return image
+    layer = Image.new('RGBA', image.size)
+    x, y = image.size
+    alpha = round(210*progress)
+    color = (0, 135, 215, alpha) if theme['light'] else (100, 209, 255, alpha)
+    ImageDraw.Draw(layer).rounded_rectangle((1, 1, x-2, y-2), radius=min(10, y//2),
+                                           fill=(*color[:3], round(alpha*.2)), outline=color, width=2)
+    return Image.alpha_composite(image, layer)
 
 
 def tip(row, t, u, now):

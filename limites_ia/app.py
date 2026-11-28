@@ -19,6 +19,9 @@ from .widget import CalibrateDialog, ManualDialog, Settings, single_instance
 ANIM_MS = 190
 BUTTON_TIP_MS = 400
 MODE_SLIDE_SECONDS = .16
+BLUR_LEVELS = ((0, "Desactivado"), (18, "Suave"), (36, "Medio"), (64, "Intenso"))
+BLUR_DEFAULT = 36
+BLUR_MAX = 96
 
 
 class App:
@@ -40,8 +43,20 @@ class App:
         self.dock = bool(self.cfg.get("dock", True))
         self.show_bubble = bool(self.cfg.get("show_bubble", True))
         self.opacity = float(self.cfg.get("opacity", 1.0))
-        self.blur_radius = max(0, min(32, int(self.cfg.get("blur_radius", 16))))
+        radius = int(self.cfg.get("blur_radius", BLUR_DEFAULT))
+        if self.cfg.get("blur_profile") != 2:
+            radius = {8: 18, 16: 36, 24: 64}.get(radius, radius)
+        self.blur_radius = max(0, min(BLUR_MAX, radius))
+        self.cfg.update(blur_radius=self.blur_radius, blur_profile=2)
         self._backdrop = None
+        self._panel_alpha = 255*self.opacity
+        self._comm_open = False
+        self._comm_progress = 0.
+        self._comm_slide = None
+        self._comm_after = None
+        self._anchor_target = False
+        self._anchor_progress = 0.
+        self._anchor_after = None
         self.motion = ui.animations_enabled()
         self.t = views.theme(self.style)
         self.dpi = self._dpi()
@@ -259,7 +274,8 @@ class App:
             self.pill.hide()
             return
         if self.pill.dragging:
-            self.pill.show(img, self.pill.x, self.pill.y, 255 * self.opacity)
+            frame = views.anchor_preview(img, self.t, self._anchor_progress)
+            self.pill.show(frame, self.pill.x, self.pill.y, 255 * self.opacity)
             return
         x, y = self.pill_xy(*img.size)
         self.pill.show(img, x, y, 255 * self.opacity)
@@ -273,15 +289,26 @@ class App:
 
     def pill_event(self, kind, x, y):
         if kind == "dragstart":
+            self.tb = winshell.taskbar() or self.tb
+            self._clear_anchor_preview()
             self.hide_tip()
             self.close_panel(instant=True)
             return
+        if kind == "dragmove":
+            self._preview_anchor(self._over_taskbar(x, y))
+            return
         if kind == "drop":
-            self.dock = False
-            self.pill.drag_threshold = int(5 * self.dpi)
-            self.cfg["dock"] = False
-            self.cfg["position"] = [x, y]
+            self.dock = self._anchor_target
+            self._clear_anchor_preview()
+            self.pill.drag_threshold = int((12 if self.dock else 5)*self.dpi)
+            self.cfg["dock"] = self.dock
+            if not self.dock:
+                self.cfg["position"] = [x, y]
             core.save_config(self.cfg)
+            self.render_pill()
+            return
+        if kind == "cancel" and (self._anchor_target or self._anchor_progress):
+            self._clear_anchor_preview()
             self.render_pill()
             return
         if kind == "click":
@@ -302,6 +329,8 @@ class App:
             self.show_menu()
             return
         if kind == "leave":
+            if self.pill.dragging:
+                return
             if self.hover is not None:
                 self.hover = None
                 self.render_pill()
@@ -316,6 +345,47 @@ class App:
                     self.hide_tip()
                 else:
                     self.show_tip(i)
+
+    def _over_taskbar(self, x, y):
+        return bool(self.tb and self.tb['edge'] in ('top', 'bottom') and
+                    self._hit_rect(self.tb['rect'], x, y))
+
+    def _clear_anchor_preview(self):
+        if self._anchor_after is not None:
+            self.root.after_cancel(self._anchor_after)
+            self._anchor_after = None
+        if self._anchor_target:
+            self.hide_tip()
+        self._anchor_target = False
+        self._anchor_progress = 0.
+
+    def _preview_anchor(self, enabled):
+        if enabled == self._anchor_target:
+            return
+        if self._anchor_after is not None:
+            self.root.after_cancel(self._anchor_after)
+        self._anchor_target = enabled
+        if enabled:
+            img, margin = views.button_tip('Anclar', self.t, self.u)
+            _, top, _, bottom = self.tb['rect']
+            x = min(self.screen()[0]-img.width, max(0, self.tb['tray_left']-img.width-8*self.dpi))
+            y = top-img.height+margin-4*self.dpi if self.tb['edge'] == 'bottom' else bottom+4*self.dpi-margin
+            self.tipw.show(img, x, y, 255)
+        else:
+            self.hide_tip()
+        start, end, when = self._anchor_progress, float(enabled), time.monotonic()
+
+        def step():
+            self._anchor_after = None
+            if not self.pill.dragging:
+                return
+            progress = min(1., (time.monotonic()-when)/.15) if self.motion else 1.
+            self._anchor_progress = start+(end-start)*ui.ease_out(progress)
+            self._present_pill(self._pill_frame)
+            if progress < 1:
+                self._anchor_after = self.root.after(16, step)
+
+        step()
 
     @staticmethod
     def _hit_rect(bounds, x, y):
@@ -451,7 +521,7 @@ class App:
         pos, tile = coord_views.draw_mode_patch(controls, position)
         self.panel.patch_image(pos, tile)
         if not self.anim:
-            self.panel.update(alpha=255*self.opacity)
+            self.panel.update(alpha=self._panel_alpha)
         if self._mode_slide:
             self._mode_after = self.root.after(16, self._mode_frame)
 
@@ -475,10 +545,13 @@ class App:
                          state="readonly" if self.coord_script else "disabled", width=30).grid(
                 row=row, column=1, sticky="ew", padx=(12, 0))
             role_vars.append(value)
-        ttk.Label(body, text="Carpetas de trabajo para observar la actividad").grid(
+        ttk.Label(body, text="Historial de proyectos (opcional)").grid(
             row=3, column=0, columnspan=2, sticky="w", pady=(16, 5))
+        ttk.Label(body, text="Las corridas en vivo aparecen solas. Para recuperar historial, agregá la "
+                 "raíz del proyecto que contiene .coord. El plan sigue eligiendo dónde se trabaja.",
+                 wraplength=420).grid(row=4, column=0, columnspan=2, sticky="w", pady=(0, 6))
         folders = tk.Listbox(body, width=58, height=5, exportselection=False)
-        folders.grid(row=4, column=0, columnspan=2, sticky="ew")
+        folders.grid(row=5, column=0, columnspan=2, sticky="ew")
         for path in self.cfg.get("coord_folders", ()):
             folders.insert("end", path)
 
@@ -511,11 +584,11 @@ class App:
                 self._save_coord(roles=roles)
             dismiss()
 
-        ttk.Button(body, text="Agregar carpeta…", command=add).grid(row=5, column=0, sticky="w", pady=6)
-        ttk.Button(body, text="Quitar seleccionada", command=remove).grid(row=5, column=1, sticky="w", pady=6)
-        ttk.Label(body, textvariable=status).grid(row=6, column=0, columnspan=2, sticky="w")
-        ttk.Button(body, text="Cancelar", command=dismiss).grid(row=7, column=0, sticky="w", pady=(8, 0))
-        ttk.Button(body, text="Guardar", command=save).grid(row=7, column=1, sticky="e", pady=(8, 0))
+        ttk.Button(body, text="Agregar carpeta…", command=add).grid(row=6, column=0, sticky="w", pady=6)
+        ttk.Button(body, text="Quitar seleccionada", command=remove).grid(row=6, column=1, sticky="w", pady=6)
+        ttk.Label(body, textvariable=status).grid(row=7, column=0, columnspan=2, sticky="w")
+        ttk.Button(body, text="Cancelar", command=dismiss).grid(row=8, column=0, sticky="w", pady=(8, 0))
+        ttk.Button(body, text="Guardar", command=save).grid(row=8, column=1, sticky="e", pady=(8, 0))
         body.columnconfigure(1, weight=1)
         win.protocol("WM_DELETE_WINDOW", dismiss)
         win.bind("<Escape>", lambda event: dismiss())
@@ -557,6 +630,8 @@ class App:
             return "Plegar Coordinador" if self.coord_side else "Abrir lateral del Coordinador"
         if button == "coord:settings":
             return "Guardando configuración…" if self.coord_pending else "Configurar roles y carpetas"
+        if button == "coord:communication":
+            return "Plegar comunicación" if self._comm_open else "Ver comunicación entre agentes"
         if button and button.startswith("coord:"):
             if not self.coord_state.installed:
                 return "Instalá la skill Coordinador para cambiar el modo"
@@ -579,7 +654,8 @@ class App:
     def _hover_panel_tip(self, x, y):
         controls = self._panel_controls
         button = next((name for name, (box, _) in controls.buttons.items()
-                       if name != coord_views.MODE_STRIP and self._hit_rect(box, x, y)), None) if controls else None
+                       if name not in (coord_views.MODE_STRIP, coord_views.COMM_BODY)
+                       and self._hit_rect(box, x, y)), None) if controls else None
         if button == self._panel_tip_button:
             return
         self._hide_panel_tip()
@@ -613,38 +689,90 @@ class App:
         self._panel_tip_key = key
 
     # ------------------------------------------------------------------ panel
-    def _panel_geometry(self, row_count):
+    def _panel_dimensions(self, row_count, scale):
         if self.reset_panel:
-            w, h = views.reset_geometry(len(self.resets), self.u)
+            w, h = views.reset_geometry(len(self.resets), scale)
+            return w, h, views.M*scale
+        drawer = self._comm_open or self._comm_slide is not None
+        w, h, _, _, margin = views.panel_geometry(
+            row_count, scale, self.coord_state if self.coord_side else None, drawer)
+        return w, h, margin
+
+    def _toggle_communication(self):
+        self._comm_open = not self._comm_open
+        if self._comm_after is not None:
+            self.root.after_cancel(self._comm_after)
+            self._comm_after = None
+        end = float(self._comm_open)
+        if not self.motion:
+            self._comm_progress, self._comm_slide = end, None
+            self.render_panel()
+            return
+        self._comm_slide = (self._comm_progress, end, time.monotonic())
+        self.render_panel()
+        self._comm_frame()
+
+    def _comm_frame(self):
+        self._comm_after = None
+        if not self._comm_slide:
+            return
+        start, end, when = self._comm_slide
+        if not self.panel_open or not self.coord_side or self.reset_panel:
+            self._comm_progress, self._comm_slide = end, None
+            return
+        k = min(1., (time.monotonic()-when)/.2)
+        self._comm_progress = start+(end-start)*ui.ease_out(k)
+        self._paint_drawer()
+        if not self.anim:
+            self.panel.update(alpha=self._panel_alpha)
+        if k < 1:
+            self._comm_after = self.root.after(16, self._comm_frame)
         else:
-            w, h, _, _, _ = views.panel_geometry(row_count, self.u, self.coord_side)
-        max_w, max_h = (length - 16*self.dpi for length in self.screen())
-        return self.u * min(1, max_w/w, max_h/h)
+            self._comm_slide = None
+            self.render_panel()
+
+    def _paint_drawer(self):
+        controls = self._panel_controls
+        if not controls:
+            return
+        for key in (coord_views.COMM_HEADER, coord_views.COMM_BODY):
+            if key in controls.buttons:
+                pos, tile = controls.tile(key, self.hover_btn == key,
+                                          self.press_amount if self.press_btn == key else 0,
+                                          reveal=self._comm_progress)
+                self.panel.patch_image(pos, tile)
 
     def render_panel(self, present=True, capture=False):
         # Eventos leave/move encolados antes de hide nunca deben resucitar la ventana.
         if not self.panel_open:
             return
         rows = self.view_rows()
-        self.panel_u = self._panel_geometry(len(rows))
+        width, height, _ = self._panel_dimensions(len(rows), self.u)
+        max_w, max_h = (length - 16*self.dpi for length in self.screen())
+        self.panel_u = self.u*min(1, max_w/width, max_h/height)
+        width, height, margin = self._panel_dimensions(len(rows), self.panel_u)
+        x, y = self.panel_xy(width, height, margin)
+        if capture or (self._backdrop is not None and self._backdrop.size != (width, height)):
+            self._capture_backdrop(x, y, width, height)
+        backdrop = self._backdrop if self._backdrop is not None and self._backdrop.size == (width, height) else None
+        theme = self.t
+        if backdrop is not None:
+            theme = dict(theme, panel_bg=ui.with_alpha(theme['panel_bg'], round(150+54*self.opacity)))
+        self._panel_alpha = 255 if backdrop is not None else 255*self.opacity
         if self.reset_panel:
             img, self.panel_hits, self.panel_m, controls = views.reset_panel(
-                self.resets, self.t, self.panel_u, self.motion)
+                self.resets, theme, self.panel_u, self.motion)
         else:
             controls = {}
             img, self.panel_hits, self.panel_m = views.panel(
-                rows, self.t, self.panel_u, time.time(), self.last_refresh, motion=self.motion,
+                rows, theme, self.panel_u, time.time(), self.last_refresh, motion=self.motion,
                 coord_state=self.coord_state if self.coord_side else None,
                 coord_pending=self.coord_pending, coord_button=True, controls=controls,
-                mode_selection=self._mode_position(), pending_mode=self._coord_saving_mode)
-        x, y = self.panel_xy(img.width, img.height, self.panel_m)
-        if capture:
-            self._capture_backdrop(x, y, *img.size)
-        backdrop = None
-        if self._backdrop is not None and self._backdrop.size == img.size:
-            backdrop = self._backdrop
-            img = views.with_backdrop(img, backdrop, self.panel_m, self.t['panel_r'] * self.panel_u)
-        self._panel_controls = views.PanelControls(img, controls, self.t, backdrop)
+                mode_selection=self._mode_position(), pending_mode=self._coord_saving_mode,
+                comm_reveal=self._comm_progress, comm_layout=self._comm_open or self._comm_slide is not None)
+        if backdrop is not None:
+            img = views.with_backdrop(img, backdrop, self.panel_m, theme['panel_r'] * self.panel_u)
+        self._panel_controls = views.PanelControls(img, controls, theme, backdrop)
         self._panel_hot.clear()
         self.panel.set_image(self._panel_controls.normal)
         self._paint_panel_controls(present, x, y)
@@ -660,8 +788,10 @@ class App:
             self.panel.patch_image(pos, tile)
         self._panel_hot = {name for name in (self.hover_btn, self.press_btn if self.press_amount else None)
                            if name in self._panel_controls.buttons}
+        if self._comm_slide:
+            self._paint_drawer()
         if present and not self.anim:
-            self.panel.update(x, y, 255*self.opacity)
+            self.panel.update(x, y, self._panel_alpha)
 
     def panel_xy(self, w, h, m):
         sw, sh = self.screen()
@@ -718,7 +848,7 @@ class App:
             self.anim = None
             return
         x, y = self.panel_xy(self.panel.w, self.panel.h, self.panel_m)
-        opacity = max(1, 255 * self.opacity)
+        opacity = max(1, self._panel_alpha)
         self.anim = ("close", time.monotonic(), x, y, self.panel.alpha / opacity,
                      self.panel.y, 0.0, y + self._slide())
         self._anim_step()
@@ -734,6 +864,7 @@ class App:
         self.anim = None
 
     def _capture_backdrop(self, x, y, width, height):
+        self._backdrop = None
         if self.style != 'win11' or not self.blur_radius:
             return
         from PIL import ImageGrab, ImageFilter
@@ -759,7 +890,7 @@ class App:
         kind, t0, x, y, a0, y0, a1, y1 = self.anim
         k = min(1.0, (time.monotonic() - t0) * 1000.0 / ANIM_MS)
         e = ui.ease_out(k)
-        alpha = 255 * self.opacity * (a0 + (a1-a0)*e)
+        alpha = self._panel_alpha * (a0 + (a1-a0)*e)
         self.panel.update(x, y0 + (y1-y0)*e, alpha)
         if k < 1.0:
             self._anim_after = self.root.after(10, self._anim_step)
@@ -812,6 +943,8 @@ class App:
                 self._toggle_coord()
             elif btn == "coord:settings":
                 self._coord_settings()
+            elif btn == "coord:communication":
+                self._toggle_communication()
             elif btn and btn.startswith("coord:"):
                 mode = btn.split(":", 1)[1]
                 if mode != self.coord_state.mode:
@@ -855,7 +988,7 @@ class App:
         ops = [("item", "opacity:%s" % v, "%d%%" % round(v * 100), abs(v - self.opacity) < 0.01)
                for v in (1.0, 0.95, 0.9, 0.8)]
         blurs = [("item", "blur:%s" % v, label, self.blur_radius == v)
-                 for v, label in ((0, 'Desactivado'), (8, 'Suave'), (16, 'Medio'), (24, 'Intenso'))]
+                 for v, label in BLUR_LEVELS]
         styles = [("item", "style:" + k, label, self.style == k) for k, label in views.STYLES]
         layouts = [("item", "layout:horizontal", "Horizontal (en la barra de tareas)", self.layout == "horizontal"),
                    ("item", "layout:vertical", "Vertical (tarjeta)", self.layout == "vertical")]
@@ -925,8 +1058,8 @@ class App:
             self.set_cfg(ui_scale=self.ui_scale)
             self._rerender()
         elif c.startswith('blur:'):
-            self.blur_radius = max(0, min(32, int(c[5:])))
-            self.set_cfg(blur_radius=self.blur_radius)
+            self.blur_radius = max(0, min(BLUR_MAX, int(c[5:])))
+            self.set_cfg(blur_radius=self.blur_radius, blur_profile=2)
             if self.panel_open:
                 self.close_panel(instant=True)
                 self.open_panel()

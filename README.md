@@ -4,7 +4,7 @@ Widget para **Windows 11** que reúne el margen de uso de varias cuentas de IA e
 
 ![Panel con datos de demostración](docs/panel-demo.png)
 
-**Versión 3.3.4.** Proyecto independiente, sin afiliación con OpenAI, Anthropic o Google.
+**Versión 3.3.5.** Proyecto independiente, sin afiliación con OpenAI, Anthropic o Google.
 
 ## Qué muestra
 
@@ -45,9 +45,12 @@ El instalador copia el código a `%LOCALAPPDATA%\LimitesIA`. No requiere adminis
 
 Hacé clic en la píldora o en el icono de bandeja para abrir el panel. El menú de clic derecho permite configurar cuentas, tamaño, estilo, opacidad, anclaje y datos manuales.
 
-**Desenfoque del panel (Windows 11):** desactivado, suave (8 px), medio (16 px, predeterminado) o intenso (24 px). Se persiste como `blur_radius` en `config.json` (0–32). El efecto utiliza una **instantánea del fondo al abrir**, desenfocada con Pillow y conservada sólo en RAM. El fondo no se actualiza en vivo, no se guarda ni se transmite. No es Acrylic/Mica nativo. Claro y oscuro no utilizan esa captura. El menú de opacidad también afecta el texto.
+**Desenfoque del panel (Windows 11)** permite elegir Desactivado, Suave (18 px), Medio (36 px, predeterminado) o Intenso (64 px). El panel compone una instantánea desenfocada del fondo en RAM. Con desenfoque, la opción Opacidad cambia el tinte del panel y el texto mantiene su contraste. Los temas Claro y Oscuro conservan su opacidad normal.
 
 Los botones responden al presionar y vuelven a su estado normal en 120 ms. El panel usa fade y desplazamiento de 190 ms. Si Windows desactiva las animaciones de interfaz, conserva el fade y la respuesta de color sin desplazamiento ni contracción.
+
+Para anclar la píldora, arrastrala sobre la barra de tareas. El reflejo y el texto
+**Anclar** indican dónde se puede soltar. Si salís de la barra, vuelve a su aspecto normal.
 
 Dejá el mouse sobre un botón para ver su acción y su estado. En el encabezado, la
 flecha izquierda abre el lateral del Coordinador y la flecha derecha lo pliega.
@@ -58,7 +61,9 @@ La hora corresponde a la zona horaria local de Windows, en formato 24 h. Ejemplo
 
 La sección junto a los anillos muestra dos logos del mismo tamaño visible. El **pensador va arriba y delante** y el **ejecutor abajo y detrás**. La separación deja ver el fondo en el tema transparente y usa el color del tema en claro y oscuro. En reposo, ambos logos son verdes con el Coordinador disponible y rojizos si está desactivado o no disponible. Durante una corrida, el halo se desplaza del pensador en celeste hacia el ejecutor en azul. Con movimiento reducido, ambos colores quedan fijos.
 
-Hacé clic en los logos superpuestos o en la flecha del encabezado para abrir el panel lateral. En **Roles y carpetas…**, elegí dos agentes distintos y, si querés conservar acceso al historial, agregá la raíz de cada proyecto que contiene `.coord`. El lateral muestra hasta tres corridas con prioridad para las activas.
+Hacé clic en los logos superpuestos o en la flecha del encabezado para abrir el panel lateral. En **Roles y carpetas…**, elegí los valores predeterminados de quién piensa y quién ejecuta. Las corridas en vivo llegan solas desde la skill. Para recuperar corridas anteriores, agregá la raíz de cada proyecto que contiene `.coord`. El plan y la orden de la skill siguen eligiendo el directorio de trabajo.
+
+**Comunicación entre IAs**, debajo de las corridas, cuenta los mensajes registrados y muestra el porcentaje de palabras enviadas por cada agente. Los tokens informados son los totales de corrida e incluyen contexto y trabajo. El panel no calcula tokens exclusivos de comunicación ni costos de facturación. La lista abarca las corridas observadas durante la sesión y hasta 24 corridas recientes por carpeta seleccionada.
 
 Para recibir **avisos directos** desde el Coordinador instalado en esta PC, ejecutá una vez:
 

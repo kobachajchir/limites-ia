@@ -18,7 +18,30 @@ class CopyData(ctypes.Structure):
     _fields_ = [('kind', ctypes.c_size_t), ('size', W.DWORD), ('data', ctypes.c_void_p)]
 
 
-def notify(meta, result=None):
+def exchange_counts(meta, report=None):
+    """Sólo cantidades; el aviso nunca incluye el texto intercambiado."""
+    data = {}
+    if isinstance(meta.get('sender'), str):
+        data['sender'] = meta['sender']
+    words = meta.get('prompt_words')
+    if type(words) is int and words > 0 and meta.get('status') not in ('created', 'queued', 'waiting_handoff'):
+        data['sent'] = words
+    if isinstance(report, dict):
+        body = report.get('plan') if meta.get('role') == 'consult' else report
+        if body:
+            data['reply'] = len((body if isinstance(body, str) else json.dumps(body, ensure_ascii=False)).split())
+    usage = meta.get('usage')
+    if isinstance(usage, dict):
+        fields = ('input_tokens', 'output_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens')
+        numbers = [usage[k] for k in fields if type(usage.get(k)) is int and usage[k] >= 0]
+        if numbers:
+            data['tokens'] = sum(numbers)
+        elif type(usage.get('total_tokens')) is int and usage['total_tokens'] >= 0:
+            data['tokens'] = usage['total_tokens']
+    return data
+
+
+def notify(meta, result=None, report=None):
     """Funciona también como módulo independiente junto a coord.py."""
     if os.name != 'nt' or meta.get('status') not in EVENTS:
         return False
@@ -36,6 +59,7 @@ def notify(meta, result=None):
             'id': meta.get('id'), 'agent': meta.get('agent'), 'role': meta.get('role'),
             'status': status, 'pid': meta.get('pid'), 'time': time.time(),
             'project': Path(meta.get('cwd') or '').name[:120],
+            'exchange': exchange_counts(meta, report),
         }, ensure_ascii=False).encode('utf-8')
         if len(payload) > MAX_BYTES:
             return False

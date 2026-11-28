@@ -18,12 +18,30 @@ STATES = {'running': 'En curso', 'queued': 'En cola', 'created': 'Preparando',
 
 
 @dataclass(frozen=True)
+class Exchange:
+    sender: str | None = None
+    sent: int | None = None
+    reply: int | None = None
+    tokens: int | None = None
+
+
+def _exchange(data):
+    if not isinstance(data, dict):
+        return Exchange()
+    sender = data.get('sender')
+    return Exchange(sender if isinstance(sender, str) and sender in AGENTS else None,
+                    *(value if type(value) is int and 0 <= value < 10**10 else None
+                      for value in (data.get('sent'), data.get('reply'), data.get('tokens'))))
+
+
+@dataclass(frozen=True)
 class Run:
     id: str
     agent: str
     role: str
     status: str
     project: str
+    exchange: Exchange = Exchange()
 
 
 @dataclass(frozen=True)
@@ -44,6 +62,7 @@ class State:
     active: int = 0
     error: bool = False
     running_ids: frozenset[str] = frozenset()
+    observed: tuple[Run, ...] = ()
 
     @property
     def pair(self):
@@ -59,7 +78,7 @@ def find_script():
     override = os.environ.get('LIMITES_IA_COORD_SCRIPT')
     candidates = [Path(override)] if override else [
         Path.home() / folder / 'skills' / 'coordinador' / 'scripts' / 'coord.py'
-        for folder in ('.codex', '.claude', '.gemini/antigravity', '.agents')]
+        for folder in ('.codex', '.claude', '.gemini/config', '.agents')]
     return next((path for path in candidates if path.is_file()), None)
 
 
@@ -119,7 +138,7 @@ def decode_notice(payload):
         pid = event.get('pid')
         if status == 'running' and (type(pid) is not int or not 0 < pid < 2**32):
             return None
-        return Notice(Run(key, agent, role, status, project), pid, stamp)
+        return Notice(Run(key, agent, role, status, project, _exchange(event.get('exchange'))), pid, stamp)
     except (ValueError, TypeError, OverflowError):
         return None
 
@@ -134,13 +153,21 @@ def merge_notices(state, notices):
     if not notices:
         return state
     running = set(state.running_ids)
-    recent = {run.id: run for run in state.runs}
+    recent = {run.id: run for run in state.observed or state.runs}
     since = {}
     for event in notices:
         run = event.run
         logged = recent.get(run.id)
         if logged and logged.status in ('done', 'partial', 'failed', 'interrupted') and run.status in ('running', 'queued'):
             continue
+        if logged:
+            measured = run.exchange
+            known = logged.exchange
+            run = replace(run, exchange=Exchange(
+                measured.sender or known.sender,
+                measured.sent if measured.sent is not None else known.sent,
+                measured.reply if measured.reply is not None else known.reply,
+                measured.tokens if measured.tokens is not None else known.tokens))
         if run.status == 'running':
             running.add(run.id)
         else:
@@ -149,7 +176,29 @@ def merge_notices(state, notices):
         since[run.id] = event.time
     ordered = sorted(recent.values(), key=lambda run: (run.status == 'running', since.get(run.id, 0)),
                      reverse=True)
-    return replace(state, runs=tuple(ordered[:3]), active=len(running), running_ids=frozenset(running))
+    return replace(state, runs=tuple(ordered[:3]), active=len(running), running_ids=frozenset(running),
+                   observed=tuple(ordered))
+
+
+def communication(state):
+    """Atribuir palabras a quien escribe y tokens a quien ejecuta cada corrida."""
+    agents = {}
+    messages = 0
+    total = 0
+    for run in {item.id: item for item in state.observed or state.runs}.values():
+        counts = run.exchange
+        for agent, words in ((counts.sender, counts.sent), (run.agent, counts.reply)):
+            if words is not None and words > 0:
+                record = agents.setdefault(agent, [0, None])
+                record[0] += words
+                messages += 1
+                total += words
+        if counts.tokens is not None:
+            record = agents.setdefault(run.agent, [0, None])
+            record[1] = (record[1] or 0) + counts.tokens
+    return messages, total, sorted(
+        ((AGENTS.get(agent, 'Origen sin identificar'), stats[0], stats[1]) for agent, stats in agents.items()),
+        key=lambda row: (-row[1], row[0]))
 
 
 def read_state(script, folders, config_path=None, process_alive=_process_alive):
@@ -175,21 +224,27 @@ def read_state(script, folders, config_path=None, process_alive=_process_alive):
                 if not isinstance(agent, str) or agent not in AGENTS or role not in ('consult', 'execute'):
                     continue
                 status = meta.get('status', 'unknown')
+                submitted_status = status
                 if status == 'running':
                     alive = process_alive(meta.get('pid'))
                     status = {True: 'running', False: 'interrupted', None: 'unknown'}[alive]
                 elif status == 'waiting_handoff' and (path.parent / 'plan.txt').is_file() and role == 'consult':
                     status = 'done'
-                if status in ('done', 'waiting_handoff'):
-                    result = _read(path.parent / 'report.json').get('status')
-                    if isinstance(result, str):
+                report = None
+                if status in ('done', 'waiting_handoff', 'failed'):
+                    report = _read(path.parent / 'report.json')
+                    result = report.get('status')
+                    if status != 'failed' and isinstance(result, str):
                         status = {'ok': 'done', 'partial': 'partial', 'failed': 'failed',
                                   'unknown': 'unknown'}.get(result, status)
                 if status in ('created', 'queued') and time.time() - changed > 300:
                     status = 'unknown'
                 if not isinstance(status, str) or status not in STATES:
                     status = 'unknown'
-                runs.append((changed, Run(path.parent.name, agent, role, status, project.name)))
+                if submitted_status == 'waiting_handoff' and status != 'waiting_handoff':
+                    submitted_status = status
+                counts = _exchange(coord_signal.exchange_counts(dict(meta, status=submitted_status), report))
+                runs.append((changed, Run(path.parent.name, agent, role, status, project.name, counts)))
         except OSError:
             continue
     ordered = [run for _, run in sorted(runs, key=lambda item: (item[1].status == 'running', item[0]),
@@ -200,7 +255,7 @@ def read_state(script, folders, config_path=None, process_alive=_process_alive):
     return State(bool(script), known(mode, MODES, 'auto'),
                  known(thinker, AGENTS, 'claude'), known(executor, AGENTS, 'codex'),
                  len(folders), tuple(ordered[:3]), sum(run.status == 'running' for run in ordered),
-                 config_error, frozenset(run.id for run in ordered if run.status == 'running'))
+                 config_error, frozenset(run.id for run in ordered if run.status == 'running'), tuple(ordered))
 
 
 def change(script, mode=None, roles=None):

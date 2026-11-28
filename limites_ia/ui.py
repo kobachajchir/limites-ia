@@ -380,6 +380,7 @@ class Layered:
                 if self.dragging:  # el arrastre se resuelve acá mismo: fluido
                     self.x, self.y = ox + dx, oy + dy
                     user32.SetWindowPos(self.hwnd, None, self.x, self.y, 0, 0, 0x0001 | 0x0004 | 0x0010)
+                    self._emit("dragmove", cx, cy)
                     return 0
             self._emit("move", x, y)
             return 0
@@ -394,6 +395,8 @@ class Layered:
             return 0
         if msg == 0x0202:  # WM_LBUTTONUP
             was, had_down = self.dragging, self._down is not None
+            if was:
+                self._emit("dragmove", *cursor_pos())
             self._down, self.dragging = None, False
             user32.ReleaseCapture()
             self._emit("up", x, y)

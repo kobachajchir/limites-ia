@@ -1,5 +1,11 @@
 # Historial de cambios
 
+## [3.3.5] - 2026-11-28
+
+- Desenfoque de fondo más fuerte en Windows 11 y composición que evita dejar pasar el escritorio nítido por la opacidad de ventana.
+- Desplegable animado de comunicación con mensajes, palabras por agente y tokens informados por corrida.
+- Vista previa animada de anclaje al arrastrar la píldora sobre la barra de tareas.
+
 ## [3.3.4] - 2026-11-28
 
 - Selector animado en una ranura para **A pedido**, **Activado** y **Desactivado**, con explicación y lista de corridas.

@@ -132,6 +132,8 @@ def scenarios():
         check('Blur %d'%radius, (a._backdrop is not None)==bool(radius))
         a.close_panel(instant=True); yield 100
     a.command('blur:16'); a.open_panel(); yield 400
+    check('El fondo desenfocado impide que se filtre el escritorio nítido',
+          a._backdrop is not None and a._panel_alpha == 255)
     ImageGrab.grab(bbox=(a.panel.x,a.panel.y,a.panel.x+a.panel.w,a.panel.y+a.panel.h),
                    all_screens=True).save(out/'panel-demo.png')
     for style in ('win11','claro','oscuro'):
@@ -211,6 +213,12 @@ def scenarios():
     a.pill_event('click',(left+right)//2,(top+bottom)//2)
     yield 450
     check('Píldora abre el lateral', a.panel_open and a.coord_side and 'coord:settings' in a.panel_hits)
+    send(0x201, coord_views.COMM_HEADER); send(0x202, coord_views.COMM_HEADER); yield 420
+    check('Comunicación abre y completa el giro', a._comm_open and a._comm_progress == 1 and
+          coord_views.COMM_BODY in a._panel_controls.buttons)
+    send(0x201, coord_views.COMM_HEADER); send(0x202, coord_views.COMM_HEADER); yield 420
+    check('Comunicación vuelve a plegarse', not a._comm_open and a._comm_progress == 0 and
+          coord_views.COMM_BODY not in a._panel_controls.buttons)
     # Render sintético para compartir. La captura del escritorio puede incluir otras ventanas.
     image, _, _ = views.panel(a.rows, a.t, 1, now,now,coord_state=state,coord_button=True)
     image.save(out/'coordinador-demo.png')
@@ -225,6 +233,7 @@ def scenarios():
     closed('Clic fuera cierra ambas secciones')
 
     sent = dict(id='test-ipc', agent='claude', role='consult', status='running', pid=os.getpid(),
+                sender='codex', prompt_words=38,
                 cwd=str(out / 'Otro proyecto'))
     sender = Path(coord_signal.__file__).resolve()
     child = subprocess.run([sys.executable, '-c',
@@ -237,6 +246,8 @@ def scenarios():
     yield 140
     check('Notificación directa sin carpeta seleccionada', a.coord_state.active == 1 and
           a.coord_state.runs[0].id == 'test-ipc')
+    check('Aviso directo lleva cantidades de comunicación', a.coord_state.runs[0].exchange.sent == 38 and
+          a.coord_state.runs[0].exchange.sender == 'codex')
     check('Recepción no abre el panel', not a.panel_open)
     check('Notificación de fin aceptada', coord_signal.notify(dict(sent, status='done')))
     yield 140
@@ -260,6 +271,19 @@ def scenarios():
     a._pill_frame.save(out/'pildora-compacta.png')
     send(0x201); send(0x202); yield 400
     closed('Cierra la vista de reinicios')
+
+    taskbar = a.tb
+    a.tb = {'edge': 'bottom', 'rect': (0, 800, 1200, 840), 'tray_left': 1080}
+    a.pill.dragging = True
+    a.pill_event('dragmove', 600, 820); yield 260
+    check('Arrastre sobre barra muestra Anclar y resalta píldora', a.tipw.visible and a._anchor_progress == 1)
+    a.pill_event('dragmove', 600, 700); yield 260
+    check('Al salir de barra vuelve al aspecto anterior', not a.tipw.visible and a._anchor_progress == 0)
+    a.pill_event('dragmove', 600, 820); yield 200
+    a.pill.dragging = False
+    a.pill_event('drop', 100, 60)
+    check('Soltar sobre la barra ancla y limpia el aviso', a.dock and a.cfg['dock'] and not a.tipw.visible)
+    a.tb = taskbar
 
 steps=scenarios()
 def advance():

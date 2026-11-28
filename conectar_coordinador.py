@@ -33,6 +33,17 @@ NEW_QUEUE = '''        set_meta(run, status="queued")
             err.close()
 '''
 MODE_ANCHOR = "def cmd_modo(a):\n"
+EXCHANGE_HOOK = '''    # Límites IA: aviso opcional de ciclo de vida. El CLI sigue aunque el widget no esté.
+    if "status" in kw:
+        try:
+            from limites_ia_signal import notify
+            report = (load_json(os.path.join(run, "report.json"), {}) or {}) if m["status"] in ("done", "failed") else None
+            notify(m, report.get("status") if report else None, report)
+        except Exception:
+            pass
+'''
+SENDER_ANCHOR = '        "prompt_words": len(prompt.split()),\n'
+SENDER_FIELD = '        "sender": whoami(),\n'
 MODE_HOOK = '''    if a.estado:
         try:
             from limites_ia_modes import apply_mode
@@ -60,11 +71,17 @@ def discover():
 def prepare(path):
     original = path.read_text(encoding="utf-8-sig")
     edited = original
-    if HOOK not in edited:
+    if HOOK not in edited and EXCHANGE_HOOK not in edited:
         if edited.count(ANCHOR) != 1 or edited.count(OLD_QUEUE) != 1:
             raise ValueError("La versión de la skill en %s requiere revalidar el adaptador." % path)
         edited = edited.replace(ANCHOR, ANCHOR.removesuffix("    return m\n") + HOOK + "    return m\n")
         edited = edited.replace(OLD_QUEUE, NEW_QUEUE)
+    if HOOK in edited:
+        edited = edited.replace(HOOK, EXCHANGE_HOOK)
+    if SENDER_FIELD not in edited:
+        if edited.count(SENDER_ANCHOR) != 1:
+            raise ValueError("No se encontró el origen de las corridas en %s." % path)
+        edited = edited.replace(SENDER_ANCHOR, SENDER_ANCHOR + SENDER_FIELD)
     if MODE_HOOK not in edited:
         if edited.count(MODE_ANCHOR) != 1:
             raise ValueError("No se encontró un punto estable para sincronizar los modos en %s." % path)

@@ -1,7 +1,7 @@
 """Indicadores de roles y actividad del Coordinador."""
 from dataclasses import dataclass
 from functools import lru_cache, partial
-from math import sin, pi
+from math import cos, sin, pi
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 from . import coordinator as coord, ui
@@ -199,7 +199,8 @@ def activity_frame(base, bounds, activity, phase):
 
 
 SIDE_WIDTH = 250
-SIDE_MIN_H = 386
+COMM_HEADER = 'coord:communication'
+COMM_BODY = 'coord:communication-body'
 MODE_STRIP = 'coord:mode-strip'
 MODE_ORDER = tuple(coord.MODES)
 MODE_HELP = {
@@ -207,6 +208,15 @@ MODE_HELP = {
     'on': ('Lee la skill al empezar tareas de varios', 'pasos. Las tareas simples quedan acá.'),
     'off': ('Cada agente trabaja por su cuenta.', 'Las corridas en curso pueden terminar.'),
 }
+
+
+def communication_layout(state, expanded, stats=None):
+    if stats is None:
+        stats = coord.communication(state)
+    header = max(333, 324+max(0, len(state.runs)-1)*35)
+    body_height = 70+25*len(stats[2]) if stats[2] else 53
+    height = header+38+(6+body_height if expanded else 0)
+    return header, body_height, height
 
 
 def _mode_track(c, box, _hover, _amount, *, u, t, selected, enabled, position=None):
@@ -246,8 +256,66 @@ def _side_button(c, box, hover, amount, *, u, t, accent, label, enabled):
            fill=t['text'] if enabled else t['sub'], anchor='mm')
 
 
+def _comm_header(c, box, hover, amount, *, u, t, stats, opened, reveal=None):
+    from .views import solid
+    left, top, right, bottom = box
+    bg = t['panel_bg']
+    accent = (0, 87, 176, 255) if t['light'] else (101, 184, 255, 255)
+    base = solid(bg, t['pill_hover'] if hover else t['button'])
+    c.rrect(*box, 7*u, fill=ui.blend(base, solid(bg, ui.with_alpha(accent, 55)), amount))
+    cy = (top+bottom)/2
+    c.text(left+10*u, cy, 'Comunicación entre IAs', 10*u, 'semibold')
+    count, _, _ = stats
+    if count:
+        c.text(right-27*u, cy, str(count), 9*u, 'semibold', fill=accent, anchor='rm')
+    angle = pi*(opened if reveal is None else reveal)
+    cx = right-13*u
+    points = [(c.s(cx+x*u*cos(angle)-y*u*sin(angle)), c.s(cy+x*u*sin(angle)+y*u*cos(angle)))
+              for x, y in ((-3.5,-1.6), (0,2.0), (3.5,-1.6))]
+    c.d.line(points, fill=t['sub'], width=max(1, round(c.s(1.3))), joint='curve')
+
+
+def _usage_number(n):
+    return f'{n:,}'.replace(',', '.') if n is not None else '—'
+
+
+def _comm_body(c, box, _hover, _amount, *, u, t, stats, initial, reveal=None):
+    from .views import solid
+    reveal = initial if reveal is None else reveal
+    if not reveal:
+        return
+    x1, y1, x2, y2 = box
+    bg = t['panel_bg']
+    card = ui.blend(bg, solid(bg, t['card']), reveal)
+    color = ui.blend(bg, t['text'], reveal)
+    muted = ui.blend(bg, t['sub'], reveal)
+    x, right = x1+10*u, x2-10*u
+    c.rrect(x1, y1, x2, y2, 7*u, fill=card)
+    # Entra desde arriba unos píxeles y aparece con el giro del chevrón.
+    y = y1+(13-5*(1-reveal))*u
+    count, words, agents = stats
+    if not agents:
+        c.text(x, y, 'Todavía no hay datos de intercambio.', 9.5*u, 'semibold', fill=color)
+        c.text(x, y+17*u, 'Las corridas nuevas aparecen acá.', 9.3*u, fill=muted)
+        return
+    summary = f'{_usage_number(count)} mensajes · {_usage_number(words)} palabras'
+    c.text(x, y, summary, 10*u, 'semibold', fill=color)
+    c.text(x, y+17*u, 'Aporte por palabras enviadas', 9.2*u, fill=muted)
+    for i, (name, contribution, tokens) in enumerate(agents):
+        baseline = y+(36+i*25)*u
+        percentage = f'{100*contribution/words:.0f}%' if words else '—'
+        detail = f'{percentage} · {_usage_number(contribution)} pal.'
+        space = right-x-c.textlen(detail, 9.4*u, 'semibold')-8*u
+        c.text(x, baseline, c.fit(name, 9.4*u, 'semibold', space), 9.4*u,
+               'semibold', fill=color)
+        c.text(right, baseline, detail, 9.4*u, 'semibold', fill=color, anchor='rm')
+        c.text(x, baseline+11*u, f'{_usage_number(tokens)} tokens de corrida' if tokens is not None
+               else 'Tokens de corrida no informados', 8.2*u, fill=muted)
+    c.text(x, y2-11*u, 'Tokens incluyen contexto y trabajo.', 8.4*u, fill=muted)
+
+
 def sidebar(c, t, u, x, y, h, state, hover, press, amount, hits, pending, controls=None,
-            selection=None, pending_mode=None):
+            selection=None, pending_mode=None, comm_reveal=0, comm_layout=False):
     from .views import solid
     x1, x2 = x+16*u, x+(SIDE_WIDTH-16)*u
     bg = t['panel_bg']
@@ -327,3 +395,18 @@ def sidebar(c, t, u, x, y, h, state, hover, press, amount, hits, pending, contro
         c.text(x2, row, label, 9*u, fill=accent if run.status == 'running' else muted, anchor='rm')
         project = c.fit(f'{run.project} · {run.id}', 9*u, 'regular', x2-x1)
         c.text(x1, row+15*u, project, 9*u, fill=muted)
+    stats = coord.communication(state)
+    offset, height, _ = communication_layout(state, comm_layout, stats)
+    header = (x1, y+offset*u, x2, y+(offset+28)*u)
+    body = (x1, y+(offset+34)*u, x2, y+(offset+34+height)*u)
+    draw_header = partial(_comm_header, u=u, t=t, stats=stats, opened=comm_reveal)
+    draw_body = partial(_comm_body, u=u, t=t, stats=stats, initial=comm_reveal)
+    hits[COMM_HEADER] = header
+    if controls is None:
+        draw_header(c, header, hover == COMM_HEADER, amount if press == COMM_HEADER else 0)
+        if comm_layout:
+            draw_body(c, body, False, 0)
+    else:
+        controls[COMM_HEADER] = (header, draw_header)
+        if comm_layout:
+            controls[COMM_BODY] = (body, draw_body)
