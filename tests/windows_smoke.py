@@ -200,7 +200,11 @@ def scenarios():
     a.close_panel(instant=True); yield app.BUTTON_TIP_MS+100
     check('El cierre cancela un tooltip pendiente', not a.panel_tipw.visible and a._panel_tip_after is None)
 
-    meta.write_text(json.dumps(dict(agent='codex', role='execute', status='running', pid=os.getpid())))
+    chat_id = '00000000-0000-4000-8000-000000000001'
+    origin_id = '00000000-0000-4000-8000-000000000002'
+    chat_meta = dict(agent='codex', role='execute', cwd=str(project.resolve()), title='Coordinador: Prueba',
+                     sender='claude', origin_chat=origin_id, session_id=chat_id)
+    meta.write_text(json.dumps(dict(chat_meta, status='running', pid=os.getpid())), encoding='utf-8')
     yield 1100
     state = a.coord_state
     check('Detector del coordinador lee la corrida activa', state.active == 1 and state.pair == ('claude','codex'))
@@ -213,6 +217,16 @@ def scenarios():
     a.pill_event('click',(left+right)//2,(top+bottom)//2)
     yield 450
     check('Píldora abre el lateral', a.panel_open and a.coord_side and 'coord:settings' in a.panel_hits)
+    send(0x201, 'coord:run:demo-01'); send(0x202, 'coord:run:demo-01'); yield 180
+    check('Clic Win32 abre la ficha del proyecto y chats', a.coord_dialog is not None)
+    body = a.coord_dialog.winfo_children()[0]
+    fields = {child.get() for child in body.winfo_children() if child.winfo_class() == 'TEntry'}
+    check('Ficha muestra título, proyecto y ambos IDs',
+          {'Coordinador: Prueba', str(project.resolve()), chat_id, origin_id} <= fields)
+    actions = {button.cget('text'): button for frame in body.winfo_children() if frame.winfo_class() == 'TFrame'
+               for button in frame.winfo_children() if button.winfo_class() == 'TButton'}
+    check('Oferta de reanudar en Codex o terminal', {'Abrir en Codex', 'Copiar comando para retomar'} <= actions.keys())
+    a.root.tk.call(a.coord_dialog.protocol('WM_DELETE_WINDOW'))
     send(0x201, coord_views.COMM_HEADER); send(0x202, coord_views.COMM_HEADER); yield 420
     check('Comunicación abre y completa el giro', a._comm_open and a._comm_progress == 1 and
           coord_views.COMM_BODY in a._panel_controls.buttons)
@@ -222,7 +236,7 @@ def scenarios():
     # Render sintético para compartir. La captura del escritorio puede incluir otras ventanas.
     image, _, _ = views.panel(a.rows, a.t, 1, now,now,coord_state=state,coord_button=True)
     image.save(out/'coordinador-demo.png')
-    meta.write_text(json.dumps(dict(agent='codex', role='execute', status='done')))
+    meta.write_text(json.dumps(dict(chat_meta, status='done')), encoding='utf-8')
     yield 1200
     check('Estado y brillo se detienen al terminar', a.coord_state.active == 0 and
           a.coord_state.runs[0].status == 'done')
@@ -233,8 +247,8 @@ def scenarios():
     closed('Clic fuera cierra ambas secciones')
 
     sent = dict(id='test-ipc', agent='claude', role='consult', status='running', pid=os.getpid(),
-                sender='codex', prompt_words=38,
-                cwd=str(out / 'Otro proyecto'))
+                sender='codex', prompt_words=38, title='Coordinador: Otro tema', origin_chat=chat_id,
+                cwd=str((out / 'Otro proyecto').resolve()))
     sender = Path(coord_signal.__file__).resolve()
     child = subprocess.run([sys.executable, '-c',
                             'import json,sys; sys.path.insert(0,sys.argv[1]); '
@@ -248,10 +262,15 @@ def scenarios():
           a.coord_state.runs[0].id == 'test-ipc')
     check('Aviso directo lleva cantidades de comunicación', a.coord_state.runs[0].exchange.sent == 38 and
           a.coord_state.runs[0].exchange.sender == 'codex')
+    check('Aviso directo lleva proyecto, tema e ID de origen',
+          a.coord_state.runs[0].chat.cwd == sent['cwd'] and a.coord_state.runs[0].chat.origin == chat_id
+          and a.coord_state.runs[0].chat.title == sent['title'])
     check('Recepción no abre el panel', not a.panel_open)
-    check('Notificación de fin aceptada', coord_signal.notify(dict(sent, status='done')))
+    check('Notificación de fin aceptada', coord_signal.notify(dict(sent, status='done', session_id=origin_id), 'blocked'))
     yield 140
     check('Fin directo detiene el brillo', a.coord_state.active == 0 and a._coord_after is None)
+    check('Aviso de fin informa bloqueo y chat de destino',
+          a.coord_state.runs[0].status == 'blocked' and a.coord_state.runs[0].chat.session == origin_id)
     check('Separador compacto', a.coord_hit[2]-a.coord_hit[0] <= 1.3*a.pill.h)
     coords = a.hits
     check('Distancia uniforme por proveedor', len(coords) > 2 and

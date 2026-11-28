@@ -11,7 +11,7 @@ WINDOW_TITLE = 'LimitesIA.Coordinador.v1'
 WM_COPYDATA = 0x004A
 PROTOCOL = 0x4C494131
 MAX_BYTES = 2048
-EVENTS = frozenset(('queued', 'running', 'waiting_handoff', 'done', 'partial', 'failed', 'unknown'))
+EVENTS = frozenset(('queued', 'running', 'waiting_handoff', 'done', 'partial', 'failed', 'blocked', 'unknown'))
 
 
 class CopyData(ctypes.Structure):
@@ -46,7 +46,7 @@ def notify(meta, result=None, report=None):
     if os.name != 'nt' or meta.get('status') not in EVENTS:
         return False
     status = meta['status']
-    if status == 'done' and result in ('partial', 'failed', 'unknown'):
+    if status == 'done' and result in ('partial', 'failed', 'blocked', 'unknown'):
         status = result
     try:
         user = ctypes.WinDLL('user32')
@@ -59,6 +59,8 @@ def notify(meta, result=None, report=None):
             'id': meta.get('id'), 'agent': meta.get('agent'), 'role': meta.get('role'),
             'status': status, 'pid': meta.get('pid'), 'time': time.time(),
             'project': Path(meta.get('cwd') or '').name[:120],
+            'chat': {key: meta[key] for key in ('cwd', 'title', 'session_id', 'origin_chat', 'sender')
+                     if isinstance(meta.get(key), str) and len(meta[key]) <= 1024},
             'exchange': exchange_counts(meta, report),
         }, ensure_ascii=False).encode('utf-8')
         if len(payload) > MAX_BYTES:

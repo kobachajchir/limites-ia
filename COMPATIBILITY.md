@@ -1,5 +1,11 @@
 # Compatibilidad comprobada
 
+En 3.3.6 se verificó que Codex CLI/app-server **0.167.0-alpha.3.2** encuentra por ID
+un chat real del Coordinador y devuelve su título de escritorio. En Claude Code
+**2.1.332** se comprobó la disponibilidad de `--name` y `--resume`. La asociación
+de chats de Antigravity se probó con metadatos temporales. La prueba Win32 abrió
+la ficha de una corrida y comprobó los IDs y la ruta del proyecto.
+
 En 3.3.2 se consultó `rateLimitResetCredits` con detalle mediante Codex app-server
 en el cliente instalado. Una sesión local devolvió saldo y filas con vencimiento.
 Las pruebas también cubren saldos sin detalle y cuentas sin lectura actual.

@@ -13,7 +13,7 @@ import tkinter as tk
 from tkinter import filedialog, ttk
 from pathlib import Path
 
-from . import coordinator, coord_views, core, ui, views, winshell
+from . import coordinator, coord_chat, coord_views, core, ui, views, winshell
 from .widget import CalibrateDialog, ManualDialog, Settings, single_instance
 
 ANIM_MS = 190
@@ -525,6 +525,84 @@ class App:
         if self._mode_slide:
             self._mode_after = self.root.after(16, self._mode_frame)
 
+    def _show_coord_chat(self, run_id):
+        run = next((item for item in self.coord_state.runs if item.id == run_id), None)
+        if run is None:
+            return
+        if self.coord_dialog:
+            self.coord_dialog.lift()
+            return
+        win = self.coord_dialog = tk.Toplevel(self.root)
+        win.title("Coordinador · Proyecto y chat")
+        win.resizable(True, False)
+        body = ttk.Frame(win, padding=16)
+        body.pack(fill="both", expand=True)
+        body.columnconfigure(0, weight=1)
+        chat = run.chat
+        title = chat.title or coord_chat.topic_title(fallback=run.project)
+        agent = coordinator.AGENTS[run.agent]
+        origin = coordinator.AGENTS.get(chat.origin_agent, chat.origin_agent)
+
+        def field(label, value, row):
+            ttk.Label(body, text=label).grid(row=row, column=0, sticky="w", pady=(9, 1))
+            entry = ttk.Entry(body, width=65)
+            entry.insert(0, value)
+            entry.configure(state="readonly")
+            entry.grid(row=row+1, column=0, sticky="ew")
+
+        field("Título", title, 0)
+        field("Proyecto · " + run.project, chat.cwd or "Ruta sin informar", 2)
+        field("Chat de origen" + (f" · {origin}" if origin else ""), chat.origin or "Sin ID informado", 4)
+        field("Chat de destino · " + agent, chat.session or "Sin ID informado", 6)
+        text = {
+            "codex": "Abrí el chat directamente en Codex o retomalo por ID desde la terminal.",
+            "claude": "En VS Code, abrí el proyecto de esta corrida antes de usar el enlace. También podés retomar desde la terminal.",
+            "antigravity": "Buscá el título con Ctrl+K en Antigravity. Desde el script de la skill, "
+                           f"usá chat {run.id} --sesion ID para vincular la conversación.",
+        }.get(run.agent, "Buscá el chat en el historial del proyecto.")
+        ttk.Label(body, text=text, wraplength=450, justify="left").grid(row=8, column=0, sticky="w", pady=(12, 10))
+        actions = ttk.Frame(body)
+        actions.grid(row=9, column=0, sticky="w")
+        feedback = tk.StringVar(win)
+        ttk.Label(body, textvariable=feedback).grid(row=11, column=0, sticky="w", pady=(7, 0))
+
+        def copy(value):
+            win.clipboard_clear()
+            win.clipboard_append(value)
+            feedback.set("Copiado")
+
+        def open_codex(link):
+            try:
+                os.startfile(link)
+            except OSError:
+                feedback.set("No se pudo abrir Codex. Usá el comando para retomar desde la terminal.")
+
+        def action(parent, label, callback):
+            ttk.Button(parent, text=label, command=callback).pack(side="left", padx=(0, 6))
+
+        action(actions, "Copiar título", lambda: copy(title))
+        origin_link = coord_chat.uri(chat.origin_agent, chat.origin)
+        if origin_link:
+            action(actions, "Copiar enlace de origen", lambda: copy(origin_link))
+        destination = ttk.Frame(body)
+        destination.grid(row=10, column=0, sticky="w", pady=(6, 0))
+        link = coord_chat.uri(run.agent, chat.session)
+        if link and run.agent == "codex":
+            action(destination, "Abrir en Codex", lambda: open_codex(link))
+        if link and run.agent == "claude":
+            action(destination, "Copiar enlace de VS Code", lambda: copy(link))
+        command = coord_chat.resume_command(run.agent, chat)
+        if command:
+            action(destination, "Copiar comando para retomar", lambda: copy(command))
+
+        def dismiss():
+            self.coord_dialog = None
+            win.destroy()
+
+        win.protocol("WM_DELETE_WINDOW", dismiss)
+        win.bind("<Escape>", lambda _event: dismiss())
+        win.lift()
+
     def _coord_settings(self):
         if self.coord_dialog:
             self.coord_dialog.lift()
@@ -632,6 +710,8 @@ class App:
             return "Guardando configuración…" if self.coord_pending else "Configurar roles y carpetas"
         if button == "coord:communication":
             return "Plegar comunicación" if self._comm_open else "Ver comunicación entre agentes"
+        if button and button.startswith("coord:run:"):
+            return "Ver el proyecto y el chat de esta corrida"
         if button and button.startswith("coord:"):
             if not self.coord_state.installed:
                 return "Instalá la skill Coordinador para cambiar el modo"
@@ -945,6 +1025,8 @@ class App:
                 self._coord_settings()
             elif btn == "coord:communication":
                 self._toggle_communication()
+            elif btn and btn.startswith("coord:run:"):
+                self._show_coord_chat(btn.removeprefix("coord:run:"))
             elif btn and btn.startswith("coord:"):
                 mode = btn.split(":", 1)[1]
                 if mode != self.coord_state.mode:

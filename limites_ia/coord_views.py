@@ -388,13 +388,14 @@ def sidebar(c, t, u, x, y, h, state, hover, press, amount, hits, pending, contro
             c.text(x1, y+310*u, 'Agregá carpetas para ver su historial.', 9.5*u, fill=muted)
     for i, run in enumerate(state.runs):
         row = y+(292+i*35)*u
-        heading = ('Pensar · ' if run.role == 'consult' else 'Ejecutar · ') + coord.AGENTS[run.agent]
-        label = coord.STATES[run.status]
-        heading = c.fit(heading, 10*u, 'semibold', x2-x1-c.textlen(label, 9*u)-8*u)
-        c.text(x1, row, heading, 10*u, 'semibold')
-        c.text(x2, row, label, 9*u, fill=accent if run.status == 'running' else muted, anchor='rm')
-        project = c.fit(f'{run.project} · {run.id}', 9*u, 'regular', x2-x1)
-        c.text(x1, row+15*u, project, 9*u, fill=muted)
+        key = 'coord:run:'+run.id
+        box = x1, row-10*u, x2, row+23*u
+        draw = partial(_run_row, u=u, t=t, accent=accent, run=run)
+        hits[key] = box
+        if controls is None:
+            draw(c, box, key == hover, amount if key == press else 0)
+        else:
+            controls[key] = (box, draw)
     stats = coord.communication(state)
     offset, height, _ = communication_layout(state, comm_layout, stats)
     header = (x1, y+offset*u, x2, y+(offset+28)*u)
@@ -410,3 +411,19 @@ def sidebar(c, t, u, x, y, h, state, hover, press, amount, hits, pending, contro
         controls[COMM_HEADER] = (header, draw_header)
         if comm_layout:
             controls[COMM_BODY] = (body, draw_body)
+
+
+def _run_row(c, box, hovered, pressed, *, u, t, accent, run):
+    from .views import solid
+    x1, y1, x2, y2 = box
+    if hovered or pressed:
+        c.rrect(*box, 6*u, fill=solid(t['panel_bg'], t['card']))
+    left, right = x1+5*u, x2-19*u
+    heading = ('Piensa · ' if run.role == 'consult' else 'Ejecuta · ') + coord.AGENTS[run.agent]
+    status = coord.STATES[run.status]
+    heading = c.fit(heading, 10*u, 'semibold', right-left-c.textlen(status, 9*u)-8*u)
+    c.text(left, y1+10*u, heading, 10*u, 'semibold')
+    c.text(right, y1+10*u, status, 9*u, fill=accent if run.status == 'running' else t['sub'], anchor='rm')
+    detail = f'{run.chat.title or run.id} · {run.project}'
+    c.text(left, y1+25*u, c.fit(detail, 9*u, 'regular', right-left), 9*u, fill=t['sub'])
+    c.text(x2-5*u, (y1+y2)/2, '›', 13*u, fill=t['sub'], anchor='rm')

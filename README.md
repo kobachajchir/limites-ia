@@ -4,7 +4,7 @@ Widget para **Windows 11** que reúne el margen de uso de varias cuentas de IA e
 
 ![Panel con datos de demostración](docs/panel-demo.png)
 
-**Versión 3.3.5.** Proyecto independiente, sin afiliación con OpenAI, Anthropic o Google.
+**Versión 3.3.6.** Proyecto independiente, sin afiliación con OpenAI, Anthropic o Google.
 
 ## Qué muestra
 
@@ -73,6 +73,12 @@ py -3.13 .\conectar_coordinador.py
 
 El comando conecta las copias de la skill encontradas y guarda el `coord.py` original como `coord.py.limites-ia.bak`. Usá `--coord` para indicar la ruta de otra copia. Cuando Límites IA está abierto, muestra los avisos incluso desde carpetas que no agregaste. Cuando está cerrado, el Coordinador sigue trabajando normalmente. La lectura de archivos `.coord` sigue disponible como respaldo.
 
+### Ver y retomar el chat de una corrida
+
+En **Coordinador → Corridas recientes**, hacé clic en una fila. La ficha muestra la carpeta del proyecto, el título y los IDs de origen y de destino disponibles. Usá **Abrir en Codex** para saltar al chat de escritorio. Para Claude Code, abrí el proyecto y elegí el chat en el historial de sesiones de la extensión de VS Code. La ficha también ofrece el enlace y `claude --resume` con el ID exacto. Para Antigravity, pegá el traspaso en el chat del proyecto, poné el título que muestra la ficha y usá `Ctrl+K` para volver a encontrarlo.
+
+Pasá el mismo `--tema` a `consult` y `delegate` para usar `Coordinador: <tema>` en ambos chats. `delegate --desde <id-de-corrida>` hereda el título de la consulta y `continue` conserva el tema de la sesión. Si tu IDE muestra un ID de origen y no lo pasa al CLI, agregá `--chat-origen <id>`. Desde el proyecto, `py -3.13 <ruta-a-coord.py> chat <id-de-corrida>` consulta los datos. Agregá `--sesion <id-del-chat>` para vincular el chat de Antigravity después del traspaso manual.
+
 El panel usa el CLI de la skill para guardar roles y cambiar los modos globales:
 
 | Modo | Cuándo se coordina |
@@ -81,11 +87,11 @@ El panel usa el CLI de la skill para guardar roles y cambiar los modos globales:
 | Activado | Los agentes leen la skill al empezar tareas de varios pasos. |
 | Desactivado | Cada agente trabaja por su cuenta. Las corridas que ya arrancaron pueden terminar. |
 
-El selector muestra debajo la explicación del modo elegido y las corridas. Con el adaptador de la versión 3.3.4, los tres modos actualizan un bloque en las reglas globales de los agentes que tienen la skill instalada. Se conserva el resto de cada archivo. Abrí una sesión nueva para que el agente lea el cambio. La app recibe avisos de la skill, sin acceso a las conversaciones del IDE.
+El selector muestra debajo la explicación del modo elegido y las corridas. Los tres modos actualizan un bloque en las reglas globales de los agentes que tienen la skill instalada. Se conserva el resto de cada archivo. Abrí una sesión nueva para que el agente lea el cambio. La app recibe avisos con metadatos de la skill.
 
 La integración admite los agentes registrados en la skill actual, **Claude Code, Codex, Antigravity y Gemini CLI**. Para usar ChatGPT web como pensador, prepará el plan allí y pasalo al agente que va a ejecutarlo. El widget podrá observar esa ejecución si se inicia con la skill en una carpeta configurada. El navegador no expone una corrida de planificación a la skill. Cambiar roles no cambia la cuenta, el plan ni el workspace autenticado en cada agente.
 
-Límites IA busca la skill instalada en las carpetas de usuario de los agentes. Si la guardaste en otra ubicación, podés indicar el script con `LIMITES_IA_COORD_SCRIPT`. Para observar actividad el widget lee la configuración global, el estado local de los procesos y archivos de metadatos de las carpetas seleccionadas. No envía prompts ni abre sesiones por sí mismo.
+Límites IA busca la skill instalada en las carpetas de usuario de los agentes. Si la guardaste en otra ubicación, podés indicar el script con `LIMITES_IA_COORD_SCRIPT`. Para observar actividad el widget lee la configuración global, el estado local de los procesos y archivos de metadatos de las carpetas seleccionadas. Los botones abren o copian el acceso a sesiones existentes.
 
 ## Resets otorgados por Codex
 

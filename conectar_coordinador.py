@@ -5,7 +5,8 @@ import shutil
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-MODULES = {"limites_ia_signal.py": "coord_signal.py", "limites_ia_modes.py": "coord_rules.py"}
+MODULES = {"limites_ia_signal.py": "coord_signal.py", "limites_ia_modes.py": "coord_rules.py",
+           "limites_ia_chat.py": "coord_chat.py"}
 HOOK = """    # Límites IA: aviso opcional de ciclo de vida. El CLI sigue aunque el widget no esté.
     if "status" in kw:
         try:
@@ -42,6 +43,7 @@ EXCHANGE_HOOK = '''    # Límites IA: aviso opcional de ciclo de vida. El CLI si
         except Exception:
             pass
 '''
+CHAT_EXCHANGE_HOOK = EXCHANGE_HOOK.replace('if "status" in kw:', 'if "status" in kw or "session_id" in kw:')
 SENDER_ANCHOR = '        "prompt_words": len(prompt.split()),\n'
 SENDER_FIELD = '        "sender": whoami(),\n'
 MODE_HOOK = '''    if a.estado:
@@ -60,6 +62,91 @@ MODE_HOOK = '''    if a.estado:
             print("Abrí una sesión nueva en el agente para que tome el cambio.")
             return 0
 '''
+CHAT_IMPORT = 'from limites_ia_chat import origin_id, rename_codex, session_id, topic_title\n'
+SKILL_CHAT = '''<!-- limites-ia-chat:start -->
+### Chats de una tarea coordinada
+
+Con el adaptador de Límites IA, elegí un tema breve para `C consult --tema "<tema>"`
+y `C delegate --tema "<tema>"`. También podés heredar el tema de una consulta con
+`C delegate --desde <id-de-corrida>`; `C continue` conserva el tema de la sesión.
+Si el IDE te da el ID del chat de origen y el CLI no lo recibe automáticamente,
+pasalo con `--chat-origen`. `C chat <id>` muestra proyecto y chats registrados.
+
+Para un traspaso manual a Antigravity, titulá la conversación `Coordinador: <tema>`
+y vinculala con `C chat <id-de-corrida> --sesion <id-del-chat>` cuando el IDE te dé su ID.
+<!-- limites-ia-chat:end -->
+'''
+CHAT_COMMAND = '''def cmd_chat(a):
+    run = find_run(a.id, os.path.abspath(a.cwd or os.getcwd()))
+    meta = meta_of(run)
+    if a.session:
+        if meta["agent"] != "antigravity" or not session_id(a.session):
+            die("Indicá un ID válido de una conversación de Antigravity.")
+        meta = set_meta(run, session_id=a.session)
+    print("Proyecto:", meta["cwd"])
+    print("Título:", meta.get("title") or topic_title(cwd=meta["cwd"]))
+    print("Chat de origen:", meta.get("origin_chat") or "Sin ID informado")
+    print("Chat de destino (%s):" % meta["agent"], meta.get("session_id") or "Sin ID informado")
+    return 0
+
+
+'''
+CHAT_EDITS = (
+    ('import argparse\n', 'import argparse\n' + CHAT_IMPORT),
+    (EXCHANGE_HOOK, CHAT_EXCHANGE_HOOK),
+    ('def prepare(agent, role, prompt, cwd, cfg, dry, resume_sid=None, parent=None, sandbox=None):',
+     'def prepare(agent, role, prompt, cwd, cfg, dry, resume_sid=None, parent=None, sandbox=None,\n'
+     '            title=None, origin_chat=None):'),
+    ('    cmd, via, last = build_cmd(agent, role, cfg, run, resume_sid)\n',
+     '    cmd, via, last = build_cmd(agent, role, cfg, run, resume_sid)\n'
+     '    title = topic_title(title, cwd=cwd)\n'
+     '    if agent_spec(agent).get("driver") == "claude":\n'
+     '        cmd.extend(["--name", title])\n'),
+    (SENDER_FIELD, SENDER_FIELD + '        "title": title, "origin_chat": origin_id(origin_chat, whoami()),\n'),
+    ('    run = prepare(agent, "execute", brief, cwd, cfg, a.dry_run, sandbox=a.sandbox)\n',
+     '    prior = meta_of(find_run(a.from_run, cwd)) if a.from_run else {}\n'
+     '    title = topic_title(a.topic or prior.get("title"), plan=a.plan, fallback=brief, cwd=cwd)\n'
+     '    run = prepare(agent, "execute", brief, cwd, cfg, a.dry_run, sandbox=a.sandbox,\n'
+     '                  title=title, origin_chat=a.origin_chat, parent=prior.get("id"))\n'),
+    ('    run = prepare(agent, "consult", prompt, cwd, cfg, a.dry_run, sandbox=a.sandbox)\n',
+     '    title = topic_title(a.topic, fallback=q, cwd=cwd)\n'
+     '    run = prepare(agent, "consult", prompt, cwd, cfg, a.dry_run, sandbox=a.sandbox,\n'
+     '                  title=title, origin_chat=a.origin_chat)\n'),
+    ('                  sandbox=a.sandbox)\n',
+     '                  sandbox=a.sandbox, title=a.topic or pm.get("title"),\n'
+     '                  origin_chat=a.origin_chat)\n'),
+    ('    copied = clipboard(short)\n',
+     '    short = (m.get("title") or topic_title(cwd=m["cwd"])) + "\\n\\n" + short\n'
+     '    copied = clipboard(short)\n'),
+    ('                parse_codex_event(json.loads(line), state, progress)\n',
+     '                previous = state.get("session_id")\n'
+     '                parse_codex_event(json.loads(line), state, progress)\n'
+     '                if state.get("session_id") != previous:\n'
+     '                    set_meta(run, session_id=state["session_id"])\n'),
+    ('    progress("fin rc=%s (%ds)" % (p.returncode, time.time() - t0))\n',
+     '    if driver == "codex" and p.returncode == 0 and m.get("title"):\n'
+     '        rename_codex(cmd[0], m["cwd"], state.get("session_id"), m["title"])\n'
+     '    progress("fin rc=%s (%ds)" % (p.returncode, time.time() - t0))\n'),
+    ('    def run_opts(sp):\n', '    def run_opts(sp):\n'
+     '        sp.add_argument("--tema", "--topic", dest="topic", help="tema compartido de los chats")\n'
+     '        sp.add_argument("--chat-origen", "--origin-chat", dest="origin_chat",\n'
+     '                        type=session_id_argument, help="ID del chat desde el que se coordina")\n'),
+    ('    sp = sub.add_parser("delegate", help="pasar una tarea al ejecutor")\n',
+     '    sp = sub.add_parser("delegate", help="pasar una tarea al ejecutor")\n'
+     '    sp.add_argument("--desde", "--from-run", dest="from_run", help="heredar el tema de otra corrida")\n'),
+    ('def cmd_wait(a):\n', 'def session_id_argument(value):\n'
+     '    if not session_id(value):\n'
+     '        raise argparse.ArgumentTypeError("ID de sesión inválido")\n'
+     '    return value\n\n\n' + CHAT_COMMAND + 'def cmd_wait(a):\n'),
+    ('    sp = sub.add_parser("wait", help="esperar una corrida")\n',
+     '    sp = sub.add_parser("chat", help="ver el proyecto y los IDs de chat de una corrida")\n'
+     '    sp.add_argument("id")\n'
+     '    sp.add_argument("--sesion", "--session", dest="session", type=session_id_argument,\n'
+     '                    help="asociar el ID de la conversación de Antigravity")\n'
+     '    sp.add_argument("--cwd")\n'
+     '    sp.set_defaults(func=cmd_chat)\n\n'
+     '    sp = sub.add_parser("wait", help="esperar una corrida")\n'),
+)
 
 
 def discover():
@@ -71,7 +158,7 @@ def discover():
 def prepare(path):
     original = path.read_text(encoding="utf-8-sig")
     edited = original
-    if HOOK not in edited and EXCHANGE_HOOK not in edited:
+    if not any(hook in edited for hook in (HOOK, EXCHANGE_HOOK, CHAT_EXCHANGE_HOOK)):
         if edited.count(ANCHOR) != 1 or edited.count(OLD_QUEUE) != 1:
             raise ValueError("La versión de la skill en %s requiere revalidar el adaptador." % path)
         edited = edited.replace(ANCHOR, ANCHOR.removesuffix("    return m\n") + HOOK + "    return m\n")
@@ -87,6 +174,11 @@ def prepare(path):
             raise ValueError("No se encontró un punto estable para sincronizar los modos en %s." % path)
         edited = edited.replace(MODE_ANCHOR, MODE_ANCHOR + MODE_HOOK)
         edited = edited.replace('"activa" if rule_active(ag)', '"presente" if rule_active(ag)')
+    if CHAT_IMPORT not in edited:
+        for before, after in CHAT_EDITS:
+            if edited.count(before) != 1:
+                raise ValueError("No se pudo conectar los chats en %s (%s)." % (path, before.strip().splitlines()[0]))
+            edited = edited.replace(before, after)
     compile(edited, str(path), "exec")
     return edited, edited != original
 
@@ -109,7 +201,17 @@ def install(paths):
             temp = path.with_suffix(".tmp")
             temp.write_text(edited, encoding="utf-8", newline="\n")
             os.replace(temp, path)
-        print("Avisos y reglas instalados en", path)
+        skill = path.parent.parent / "SKILL.md"
+        if skill.is_file():
+            content = skill.read_text(encoding="utf-8-sig")
+            if "<!-- limites-ia-chat:start -->" not in content:
+                backup = skill.with_suffix(".md.limites-ia.bak")
+                if not backup.exists():
+                    shutil.copyfile(skill, backup)
+                temp = skill.with_suffix(".md.tmp")
+                temp.write_text(content.rstrip() + "\n\n" + SKILL_CHAT, encoding="utf-8", newline="\n")
+                os.replace(temp, skill)
+        print("Avisos, reglas y chats instalados en", path)
 
 
 if __name__ == "__main__":

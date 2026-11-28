@@ -7,14 +7,14 @@ import sys
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
-from . import coord_signal
+from . import coord_chat, coord_signal
 
 AGENTS = {'claude': 'Claude Code', 'codex': 'Codex', 'antigravity': 'Antigravity',
           'gemini-cli': 'Gemini CLI'}
 MODES = {'auto': 'A pedido', 'on': 'Activado', 'off': 'Desactivado'}
 STATES = {'running': 'En curso', 'queued': 'En cola', 'created': 'Preparando',
           'waiting_handoff': 'Espera entrega', 'done': 'Terminó', 'partial': 'Parcial',
-          'failed': 'Falló', 'interrupted': 'Interrumpida', 'unknown': 'Sin confirmar'}
+          'failed': 'Falló', 'blocked': 'Bloqueada', 'interrupted': 'Interrumpida', 'unknown': 'Sin confirmar'}
 
 
 @dataclass(frozen=True)
@@ -42,6 +42,7 @@ class Run:
     status: str
     project: str
     exchange: Exchange = Exchange()
+    chat: coord_chat.Chat = coord_chat.Chat()
 
 
 @dataclass(frozen=True)
@@ -138,7 +139,9 @@ def decode_notice(payload):
         pid = event.get('pid')
         if status == 'running' and (type(pid) is not int or not 0 < pid < 2**32):
             return None
-        return Notice(Run(key, agent, role, status, project, _exchange(event.get('exchange'))), pid, stamp)
+        chat = event.get('chat')
+        chat = coord_chat.from_metadata(chat) if isinstance(chat, dict) else coord_chat.Chat()
+        return Notice(Run(key, agent, role, status, project, _exchange(event.get('exchange')), chat), pid, stamp)
     except (ValueError, TypeError, OverflowError):
         return None
 
@@ -158,7 +161,7 @@ def merge_notices(state, notices):
     for event in notices:
         run = event.run
         logged = recent.get(run.id)
-        if logged and logged.status in ('done', 'partial', 'failed', 'interrupted') and run.status in ('running', 'queued'):
+        if logged and logged.status in ('done', 'partial', 'failed', 'blocked', 'interrupted') and run.status in ('running', 'queued'):
             continue
         if logged:
             measured = run.exchange
@@ -167,7 +170,9 @@ def merge_notices(state, notices):
                 measured.sender or known.sender,
                 measured.sent if measured.sent is not None else known.sent,
                 measured.reply if measured.reply is not None else known.reply,
-                measured.tokens if measured.tokens is not None else known.tokens))
+                measured.tokens if measured.tokens is not None else known.tokens),
+                chat=coord_chat.Chat(*(getattr(run.chat, key) or getattr(logged.chat, key)
+                                       for key in ('cwd', 'title', 'session', 'origin', 'origin_agent'))))
         if run.status == 'running':
             running.add(run.id)
         else:
@@ -235,7 +240,7 @@ def read_state(script, folders, config_path=None, process_alive=_process_alive):
                     report = _read(path.parent / 'report.json')
                     result = report.get('status')
                     if status != 'failed' and isinstance(result, str):
-                        status = {'ok': 'done', 'partial': 'partial', 'failed': 'failed',
+                        status = {'ok': 'done', 'partial': 'partial', 'failed': 'failed', 'blocked': 'blocked',
                                   'unknown': 'unknown'}.get(result, status)
                 if status in ('created', 'queued') and time.time() - changed > 300:
                     status = 'unknown'
@@ -244,7 +249,8 @@ def read_state(script, folders, config_path=None, process_alive=_process_alive):
                 if submitted_status == 'waiting_handoff' and status != 'waiting_handoff':
                     submitted_status = status
                 counts = _exchange(coord_signal.exchange_counts(dict(meta, status=submitted_status), report))
-                runs.append((changed, Run(path.parent.name, agent, role, status, project.name, counts)))
+                chat = coord_chat.from_metadata(meta)
+                runs.append((changed, Run(path.parent.name, agent, role, status, project.name, counts, chat)))
         except OSError:
             continue
     ordered = [run for _, run in sorted(runs, key=lambda item: (item[1].status == 'running', item[0]),

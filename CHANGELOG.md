@@ -1,5 +1,12 @@
 # Historial de cambios
 
+## [3.3.6] - 2026-11-28
+
+- Cada corrida del Coordinador abre una ficha con el proyecto, el título y los IDs de origen y destino cuando el IDE los informa.
+- `--tema` y `--desde` permiten compartir `Coordinador: <tema>` entre el pensador y el ejecutor. La ficha ofrece acceso al chat de Codex y comandos para retomar sesiones.
+- Antigravity permite asociar un chat con `coord chat <corrida> --sesion <id>` después del traspaso manual.
+- Las corridas con reporte bloqueado se muestran como **Bloqueada**.
+
 ## [3.3.5] - 2026-11-28
 
 - Desenfoque de fondo más fuerte en Windows 11 y composición que evita dejar pasar el escritorio nítido por la opacidad de ventana.
