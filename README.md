@@ -4,7 +4,7 @@ Widget para **Windows 11** que reúne el margen de uso de varias cuentas de IA e
 
 ![Panel con datos de demostración](docs/panel-demo.png)
 
-**Versión 3.3.6.** Proyecto independiente, sin afiliación con OpenAI, Anthropic o Google.
+**Versión 3.3.7.** Proyecto independiente, sin afiliación con OpenAI, Anthropic o Google.
 
 ## Qué muestra
 
@@ -16,7 +16,7 @@ Widget para **Windows 11** que reúne el margen de uso de varias cuentas de IA e
 - Temas Windows 11, claro y oscuro; tamaño, opacidad, disposición y desenfoque configurables desde el menú de la bandeja.
 - Servidor MCP opcional para consultar límites desde los agentes.
 - Coordinador en la píldora y en un panel lateral, con selección de roles y seguimiento de corridas.
-- Contador de resets otorgados por Codex. Hacé clic en la píldora para ver cuenta, tipo y vencimiento.
+- Saldo de resets otorgados en cada tarjeta de Codex. Hacé clic para ver el tipo y el vencimiento.
 
 ## Requisitos e instalación
 
@@ -59,7 +59,7 @@ La hora corresponde a la zona horaria local de Windows, en formato 24 h. Ejemplo
 
 ## Coordinador
 
-La sección junto a los anillos muestra dos logos del mismo tamaño visible. El **pensador va arriba y delante** y el **ejecutor abajo y detrás**. La separación deja ver el fondo en el tema transparente y usa el color del tema en claro y oscuro. En reposo, ambos logos son verdes con el Coordinador disponible y rojizos si está desactivado o no disponible. Durante una corrida, el halo se desplaza del pensador en celeste hacia el ejecutor en azul. Con movimiento reducido, ambos colores quedan fijos.
+La sección junto a los anillos muestra dos logos del mismo tamaño visible. El **pensador va arriba y delante** y el **ejecutor abajo y detrás**. La separación deja ver el fondo en el tema transparente y usa el color del tema en claro y oscuro. En reposo, ambos logos usan el color del modo: amarillo para **A pedido**, verde para **Activado** y rojo para **Desactivado** o sin disponibilidad. Durante una corrida, el halo se desplaza del pensador en celeste hacia el ejecutor en azul. Con movimiento reducido, ambos colores quedan fijos.
 
 Hacé clic en los logos superpuestos o en la flecha del encabezado para abrir el panel lateral. En **Roles y carpetas…**, elegí los valores predeterminados de quién piensa y quién ejecuta. Las corridas en vivo llegan solas desde la skill. Para recuperar corridas anteriores, agregá la raíz de cada proyecto que contiene `.coord`. El plan y la orden de la skill siguen eligiendo el directorio de trabajo.
 
@@ -95,7 +95,7 @@ Límites IA busca la skill instalada en las carpetas de usuario de los agentes. 
 
 ## Resets otorgados por Codex
 
-El contador al lado del Coordinador reúne los resets otorgados por Codex que están disponibles para canjear. Hacé clic para ver la cuenta, el tipo de reset y su vencimiento en hora local. El menú de bandeja también ofrece **Resets otorgados (Codex)**.
+Cada tarjeta de Codex muestra su propio saldo de resets otorgados. Hacé clic en el botón con el reloj para ver el tipo de reset y el vencimiento en hora local. El menú de bandeja ofrece **Resets otorgados (Codex)** para abrir el detalle de todas las cuentas. Activá **Mostrar contador general de resets en la píldora** en el mismo menú si querés ver el total en la barra de tareas.
 
 El saldo viene de `rateLimitResetCredits` en la lectura oficial de Codex app-server. Un **+** indica que el número se confirmó sólo para parte de las cuentas. **—** indica que no hay un saldo completo ni un saldo positivo confirmado. Cuando un saldo trae menos detalles que resets, el panel muestra cuántos quedan sin detallar. Los horarios automáticos de 5 horas y semana siguen en el panel de límites. Para canjear un reset usá los controles de Codex. [Ayuda oficial de Codex](https://help.openai.com/en/articles/20001498-how-resets-work-in-codex)
 

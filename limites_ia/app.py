@@ -42,6 +42,7 @@ class App:
         self.ui_scale = float(self.cfg.get("ui_scale", 1.3))
         self.dock = bool(self.cfg.get("dock", True))
         self.show_bubble = bool(self.cfg.get("show_bubble", True))
+        self.show_reset_total = bool(self.cfg.get("show_reset_total", False))
         self.opacity = float(self.cfg.get("opacity", 1.0))
         radius = int(self.cfg.get("blur_radius", BLUR_DEFAULT))
         if self.cfg.get("blur_profile") != 2:
@@ -97,6 +98,8 @@ class App:
         self._pill_frame = None
         self.reset_hit = None
         self.reset_panel = False
+        self._reset_account = None
+        self._panel_accounts = []
         self.resets = []
         self.reset_count = "—"
 
@@ -253,7 +256,8 @@ class App:
     # ------------------------------------------------------------------ píldora
     def render_pill(self):
         rows = self.view_rows()
-        self.reset_count, self.resets = views.banked_resets(rows, time.time())
+        if self.show_reset_total:
+            self.reset_count, _ = views.banked_resets(rows, time.time())
         if self.layout == "horizontal":
             img, self.hits = views.pill_h(rows, self.t, self.u, self.pill_height(), self.hover)
         else:
@@ -264,8 +268,10 @@ class App:
     def _rebuild_pill(self):
         self._pill_frame, self.coord_hit, self._coord_glow = coord_views.attach_pill(
             self._pill_base, self.t, self.u, self.coord_state, self.layout)
-        self._pill_frame, self.reset_hit = views.reset_badge(
-            self._pill_frame, self.t, self.u, self.layout, self.reset_count)
+        self.reset_hit = None
+        if self.show_reset_total:
+            self._pill_frame, self.reset_hit = views.reset_badge(
+                self._pill_frame, self.t, self.u, self.layout, self.reset_count)
         self._present_pill(self._pill_frame)
         self._schedule_coord_frame()
 
@@ -458,13 +464,14 @@ class App:
         self.reset_panel = False
         self.open_panel()
 
-    def _toggle_resets(self):
-        if self.panel_open and self.reset_panel:
+    def _toggle_resets(self, account=None):
+        if self.panel_open and self.reset_panel and self._reset_account == account:
             self.close_panel()
             return
         if self.panel_open:
             self.close_panel(instant=True)
         self.reset_panel = True
+        self._reset_account = account
         self.open_panel()
 
     def _save_coord(self, *, mode=None, roles=None):
@@ -700,6 +707,11 @@ class App:
     def _panel_button_label(self, button):
         if button == "close":
             return "Cerrar resets otorgados" if self.reset_panel else "Cerrar panel de límites"
+        if button == "back":
+            return "Volver al panel de límites"
+        if button and button.startswith("resets:"):
+            account = self._panel_accounts[int(button.removeprefix("resets:"))]
+            return "Ver resets otorgados · " + account.get("name", "Codex")
         if button == "refresh":
             return "Actualizando límites…" if self._refresh_jobs else "Actualizar límites"
         if button == "settings":
@@ -827,6 +839,16 @@ class App:
         if not self.panel_open:
             return
         rows = self.view_rows()
+        now = time.time()
+        if self.reset_panel:
+            account = self._reset_account
+            reset_rows = rows
+            if account is not None:
+                key = views.reset_account_key(account)
+                reset_rows = [row for row in rows if views.reset_account_key(row["account"]) == key]
+                if not reset_rows:
+                    reset_rows = [{"account": account, "data": {}}]
+            _, self.resets = views.banked_resets(reset_rows, now)
         width, height, _ = self._panel_dimensions(len(rows), self.u)
         max_w, max_h = (length - 16*self.dpi for length in self.screen())
         self.panel_u = self.u*min(1, max_w/width, max_h/height)
@@ -841,11 +863,12 @@ class App:
         self._panel_alpha = 255 if backdrop is not None else 255*self.opacity
         if self.reset_panel:
             img, self.panel_hits, self.panel_m, controls = views.reset_panel(
-                self.resets, theme, self.panel_u, self.motion)
+                self.resets, theme, self.panel_u, self.motion, account.get("name", "Codex") if account else None)
         else:
+            self._panel_accounts = [row["account"] for row in rows]
             controls = {}
             img, self.panel_hits, self.panel_m = views.panel(
-                rows, theme, self.panel_u, time.time(), self.last_refresh, motion=self.motion,
+                rows, theme, self.panel_u, now, self.last_refresh, motion=self.motion,
                 coord_state=self.coord_state if self.coord_side else None,
                 coord_pending=self.coord_pending, coord_button=True, controls=controls,
                 mode_selection=self._mode_position(), pending_mode=self._coord_saving_mode,
@@ -988,9 +1011,11 @@ class App:
         for name, (x1, y1, x2, y2) in self.panel_hits.items():
             if x1 <= x <= x2 and y1 <= y <= y2:
                 btn = name
+        account = self._panel_accounts[int(btn.removeprefix("resets:"))] if btn and btn.startswith("resets:") else None
+        origin = (btn, views.reset_account_key(account)) if account is not None else btn
         if kind == 'down':
             self._hide_panel_tip()
-            self._press_origin = btn
+            self._press_origin = origin
             if btn is not None:
                 self._button_feedback(btn, 1.0)
         elif kind in ('up', 'cancel'):
@@ -1011,10 +1036,17 @@ class App:
                 if not self.anim:
                     self._paint_panel_controls()
         elif kind == "click":
-            if btn != self._press_origin:
+            if origin != self._press_origin:
                 return
             if btn == "close":
                 self.close_panel()
+            elif btn == "back":
+                self.close_panel(instant=True)
+                self.reset_panel = False
+                self._reset_account = None
+                self.open_panel()
+            elif account is not None:
+                self._toggle_resets(account)
             elif btn == "refresh":
                 self.refresh()
             elif btn == "settings":
@@ -1085,6 +1117,7 @@ class App:
              ("sub", "Desenfoque del panel (Windows 11)", blurs),
              ("item", "dock", "Anclar a la barra de tareas", self.dock),
              ("item", "bubble", "Mostrar píldora", self.show_bubble),
+             ("item", "reset_total", "Mostrar contador general de resets en la píldora", self.show_reset_total),
              ("sep",),
              ("item", "settings", "Configurar cuentas…", False),
              ("item", "calibrate", "Calibrar Claude…", False)]
@@ -1112,8 +1145,14 @@ class App:
             if not self.panel_open or not self.coord_side or self.reset_panel:
                 self._toggle_coord()
         elif c == "reset_panel":
-            if not self.panel_open or not self.reset_panel:
+            if not self.panel_open or not self.reset_panel or self._reset_account is not None:
                 self._toggle_resets()
+        elif c == "reset_total":
+            self.show_reset_total = not self.show_reset_total
+            self.set_cfg(show_reset_total=self.show_reset_total)
+            self.render_pill()
+            if self.panel_open and not self.anim:
+                self.render_panel()
         elif c == "dock":
             self.dock = not self.dock
             self.pill.drag_threshold = int((12 if self.dock else 5) * self.dpi)

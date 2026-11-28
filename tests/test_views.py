@@ -36,6 +36,14 @@ class ViewContracts(unittest.TestCase):
         self.assertIn(("Codex", "Reset de límites de Codex", "Sin vencimiento"), lines)
         self.assertIn(("Codex", "1 sin detalle de tipo o vencimiento", "—"), lines)
 
+    def test_unknown_account_balance_still_has_a_button(self):
+        rows = [{'account': {'name': 'Codex', 'type': 'codex_live'}, 'data': {}},
+                {'account': {'name': 'Claude', 'type': 'claude'}, 'data': {}}]
+        controls = {}
+        _, hits, _ = views.panel(rows, views.theme('oscuro'), 1, 100, None, controls=controls)
+        self.assertEqual({key for key in hits if key.startswith('resets:')}, {'resets:0'})
+        self.assertEqual(controls['resets:0'][1].keywords['count'], '—')
+
     def test_reset_next_day_is_unambiguous(self):
         now=dt.datetime(2026,11,28,23,30).timestamp()
         reset=dt.datetime(2026,11,29,1,30).timestamp()

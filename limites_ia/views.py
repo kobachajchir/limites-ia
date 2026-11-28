@@ -166,6 +166,16 @@ def left_text(d, win, now):
     return "sin uso"
 
 
+def reset_account_key(account):
+    return (account.get("type"), account.get("workspace_key") or account.get("codex_home") or account.get("name"))
+
+
+def _reset_inventory(summary, now):
+    entries = summary["entries"]
+    available = [item for item in entries if item["expires_at"] is None or item["expires_at"] > now]
+    return available, max(0, summary["count"] - len(entries))
+
+
 def banked_resets(rows, now):
     lines, seen = [], set()
     known, unknown, total = False, False, 0
@@ -186,23 +196,18 @@ def banked_resets(rows, now):
             lines.append((float("inf"), name, "Saldo no informado", "—"))
             continue
         known = True
-        entries = summary["entries"]
-        expired = 0
+        entries, remaining = _reset_inventory(summary, now)
         for item in entries:
             stamp = item["expires_at"]
-            if stamp is not None and stamp <= now:
-                expired += 1
-                continue
             if stamp is not None:
                 expires = dt.datetime.fromtimestamp(stamp).strftime("%d/%m/%Y · %H:%M")
             else:
                 expires = "Sin vencimiento" if item["expiration_known"] else "Sin fecha informada"
             lines.append((stamp if stamp is not None else float("inf"), name, item["type"], expires))
-        total += max(0, summary["count"]-expired)
-        remaining = summary["count"]-len(entries)
-        if remaining > 0:
+        total += len(entries) + remaining
+        if remaining:
             lines.append((float("inf"), name, f"{remaining} sin detalle de tipo o vencimiento", "—"))
-        elif summary["count"] == expired:
+        elif not entries:
             lines.append((float("inf"), name, "0 disponibles", "—"))
     # Un guion distingue un dato pendiente o incompleto sin saldo observado de un 0 confirmado.
     badge = "—" if not known or unknown and total == 0 else str(total) + ("+" if unknown else "")
@@ -332,7 +337,7 @@ def reset_geometry(count, u):
     return int(420*u), int((122+max(1, count)*49)*u)
 
 
-def reset_panel(resets, t, u, motion):
+def reset_panel(resets, t, u, motion, account=None):
     w, h = reset_geometry(len(resets), u)
     m = M*u
     bg = t["panel_bg"]
@@ -341,11 +346,17 @@ def reset_panel(resets, t, u, motion):
     c.img.paste(_panel_shadow((w, h), (m, m+6*u, w-m, h-m+6*u), radius, 14*u, t["shadow"]))
     c.rrect(m, m, w-m, h-m, radius, fill=bg, outline=t["panel_border"])
     left, right = m+15*u, w-m-15*u
-    c.text(left, m+22*u, "Resets otorgados", 15*u, "semibold")
-    c.text(left, m+42*u, "Disponibles para canjear en Codex · Hora local", 10*u, fill=t["sub"])
+    start = left + 38*u if account else left
+    c.text(start, m+22*u, "Resets otorgados", 15*u, "semibold")
+    subtitle = f"{account} · Hora local" if account else "Disponibles para canjear en Codex · Hora local"
+    c.text(start, m+42*u, c.fit(subtitle, 10*u, "regular", right-start), 10*u, fill=t["sub"])
     close = (right-28*u, m+10*u, right, m+38*u)
     controls = {"close": (close, partial(_header_button, u=u, t=t, glyph="close",
                                          selected=False, motion=motion))}
+    if account:
+        back = (left, m+10*u, left+28*u, m+38*u)
+        controls["back"] = (back, partial(_header_button, u=u, t=t, glyph="back",
+                                          selected=False, motion=motion))
     if not resets:
         c.text(left, m+76*u, "Todavía no hay una cuenta de Codex para consultar.",
                10*u, fill=t["sub"])
@@ -354,11 +365,13 @@ def reset_panel(resets, t, u, motion):
         c.rrect(left, y, right, y+42*u, 6*u, fill=solid(bg, t["card"]))
         deadline_width = c.textlen(deadline, 10*u, "semibold")
         name_limit = right-left-deadline_width-30*u
-        name = c.fit(name, 11*u, "semibold", name_limit)
-        c.text(left+10*u, y+13*u, name, 11*u, "semibold")
-        c.text(left+10*u, y+30*u, c.fit(label, 9.5*u, "regular", name_limit), 9.5*u, fill=t["sub"])
+        if account:
+            c.text(left+10*u, y+21*u, c.fit(label, 11*u, "semibold", name_limit), 11*u, "semibold")
+        else:
+            c.text(left+10*u, y+13*u, c.fit(name, 11*u, "semibold", name_limit), 11*u, "semibold")
+            c.text(left+10*u, y+30*u, c.fit(label, 9.5*u, "regular", name_limit), 9.5*u, fill=t["sub"])
         c.text(right-10*u, y+21*u, deadline, 10*u, "semibold", anchor="rm")
-    return c.img, {"close": close}, m, controls
+    return c.img, {name: bounds for name, (bounds, _) in controls.items()}, m, controls
 
 
 class PanelControls:
@@ -441,8 +454,16 @@ def panel(rows, t, u, now, last_refresh, hover_btn=None, press_btn=None, press_a
         bx -= bw + 6 * u
     # filas
     y = m + head
-    for r in rows:
-        _row(c, t, u, r, m + side + p * 0.75, y, m + W_ - p * 0.75, rh, now)
+    for index, r in enumerate(rows):
+        control = _row(c, t, u, r, m + side + p * 0.75, y, m + W_ - p * 0.75, rh, now, motion)
+        if control is not None:
+            name = f"resets:{index}"
+            bounds, draw = control
+            hits[name] = bounds
+            if controls is None:
+                draw(c, bounds, hover_btn == name, press_amount if press_btn == name else 0)
+            else:
+                controls[name] = control
         y += rh + gap
     c.text(m + side + (W_-side) / 2, m + H_ - foot / 2, "Clic derecho: opciones  ·  pasá el mouse por la píldora para el detalle",
            9.5 * u, fill=t["faint"], anchor="mm")
@@ -452,7 +473,19 @@ def panel(rows, t, u, now, last_refresh, hover_btn=None, press_btn=None, press_a
     return c.img, hits, m
 
 
-def _row(c, t, u, r, x1, y, x2, rh, now):
+def _reset_chip(c, box, hover, amount, *, u, t, card, count, motion):
+    left, top, right, bottom = box
+    cy = (top + bottom) / 2
+    inset = amount * u if motion else 0
+    color = t["sub"] if count in ("0", "—") else t["text"]
+    fill = solid(card, t["pill_hover"] if hover else t["button"])
+    fill = ui.blend(fill, solid(card, ui.with_alpha(t["text"], 55)), amount)
+    c.rrect(left+inset, top+inset, right-inset, bottom-inset, (bottom-top)/2-inset, fill=fill)
+    _glyph(c, "reset_count", left+12*u, cy, 12*u, color)
+    c.text(left+22*u, cy, count, 9.5*u, "semibold", fill=color)
+
+
+def _row(c, t, u, r, x1, y, x2, rh, now, motion):
     a = r["account"]
     col = acc_color(r)
     card = solid(t["panel_bg"], t["card"])
@@ -472,7 +505,20 @@ def _row(c, t, u, r, x1, y, x2, rh, now):
     c.rrect(*chip, 10 * u, fill=solid(card, ui.with_alpha(chip_col, t["chip_alpha"])))
     c.text((chip[0] + chip[2]) / 2, cy, label, 9.5 * u, "semibold", fill=chip_col, anchor="mm")
     nx = bx + 13 * u + 10 * u
-    name = c.fit(a.get("name", "?"), 12.5 * u, "semibold", chip[0] - nx - 8 * u)
+    name_end = chip[0] - 8*u
+    reset = None
+    if k == "codex":
+        summary = r["data"].get("banked_resets")
+        if summary is None:
+            count = "—"
+        else:
+            entries, remaining = _reset_inventory(summary, now)
+            count = str(len(entries) + remaining)
+        right = name_end
+        left = right - 29*u - c.textlen(count, 9.5*u, "semibold")
+        reset = (left, chip[1], right, chip[3]), partial(_reset_chip, u=u, t=t, card=card, count=count, motion=motion)
+        name_end = left - 8*u
+    name = c.fit(a.get("name", "?"), 12.5 * u, "semibold", name_end - nx)
     c.text(nx, cy, name, 12.5 * u, "semibold")
     # barras
     for i, (win, lab) in enumerate((("5h", "5 h"), ("week", "Semana"))):
@@ -493,6 +539,7 @@ def _row(c, t, u, r, x1, y, x2, rh, now):
         lt = left_text(d, win, now)
         c.text(x2 - ip, yy + 15*u, 'Reinicio: ' + lt, 9 * u, fill=t["sub"], anchor="rm")
         c.text(x2 - ip, yy, "%d%%" % round(f), 12.5 * u, "semibold", fill=level(t, f), anchor="rm")
+    return reset
 
 
 def _glyph(c, kind, cx, cy, s, color):
@@ -502,6 +549,10 @@ def _glyph(c, kind, cx, cy, s, color):
         c.circle(cx, cy, h*.84, outline=color, width=max(.8, s*.09))
         c.d.line(c.box(cx, cy-h*.55, cx, cy), fill=color, width=w)
         c.d.line(c.box(cx, cy, cx+h*.36, cy+h*.22), fill=color, width=w)
+    elif kind == "back":
+        for dy in (-.52, .52):
+            c.d.line(c.box(cx-h*.63, cy, cx-h*.11, cy+h*dy), fill=color, width=w)
+        c.d.line(c.box(cx-h*.63, cy, cx+h*.66, cy), fill=color, width=w)
     elif kind in ("coord_open", "coord_close"):
         direction = -1 if kind == "coord_open" else 1
         tip = cx+direction*h*.76

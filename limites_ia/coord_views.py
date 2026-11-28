@@ -32,14 +32,22 @@ def _provider(c, agent, x, y, size, theme, color, base):
         c.mark(agent, x, y, size, color, light_bg=theme['light'], bg=base)
 
 
+MODE_COLORS = {
+    'auto': ((126, 88, 0, 255), (255, 220, 87, 255)),
+    'on': ((17, 121, 66, 255), (83, 213, 142, 255)),
+    'off': ((172, 53, 58, 255), (235, 114, 119, 255)),
+}
+
+
+def _mode_color(mode, light):
+    return MODE_COLORS[mode][0 if light else 1]
+
+
 def state_colors(state, light):
     if state.active:
         return ((0, 151, 193, 255), (36, 92, 227, 255)) if light else (
             (120, 231, 255, 255), (64, 124, 255, 255))
-    if state.installed and state.mode != 'off' and not state.error:
-        color = (17, 121, 66, 255) if light else (83, 213, 142, 255)
-    else:
-        color = (172, 53, 58, 255) if light else (235, 114, 119, 255)
+    color = _mode_color(state.mode if state.installed and not state.error else 'off', light)
     return color, color
 
 
@@ -228,12 +236,15 @@ def _mode_track(c, box, _hover, _amount, *, u, t, selected, enabled, position=No
     width = (right-left-6*u)/len(MODE_ORDER)
     index = selected if position is None else position
     x = left+3*u+index*width
-    accent = (0, 75, 158, 255) if t['light'] else (146, 206, 255, 255)
+    lower = int(index)
+    upper = min(len(MODE_ORDER)-1, lower+1)
+    accent = ui.blend(_mode_color(MODE_ORDER[lower], t['light']),
+                      _mode_color(MODE_ORDER[upper], t['light']), index-lower)
     selection = solid(bg, ui.with_alpha(accent, 46 if t['light'] else 64))
     c.rrect(x, top+3*u, x+width, bottom-3*u, (bottom-top-6*u)/2, fill=selection)
     for i, mode in enumerate(MODE_ORDER):
         nearest = abs(i-index) < .5
-        color = accent if nearest else t['text'] if enabled else t['sub']
+        color = _mode_color(mode, t['light']) if nearest else t['text'] if enabled else t['sub']
         c.text(left+3*u+(i+.5)*width, (top+bottom)/2, coord.MODES[mode], 9.5*u,
                'semibold', fill=color, anchor='mm')
 
@@ -376,7 +387,8 @@ def sidebar(c, t, u, x, y, h, state, hover, press, amount, hits, pending, contro
     else:
         prefix = coord.MODES[state.mode]
         description = MODE_HELP[state.mode]
-    c.text(x1, y+183*u, prefix, 10.5*u, 'semibold')
+    mode_color = _mode_color(pending_mode or state.mode, t['light']) if state.installed and not state.error else muted
+    c.text(x1, y+183*u, prefix, 10.5*u, 'semibold', fill=mode_color)
     for i, line in enumerate(description):
         c.text(x1, y+(199+i*13)*u, c.fit(line, 10*u, 'regular', x2-x1), 10*u, fill=muted)
     button('coord:settings', 'Roles y carpetas…', x1, y+230*u, x2-x1)

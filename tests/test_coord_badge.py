@@ -10,6 +10,18 @@ if sys.platform == "win32":
 
 @unittest.skipUnless(sys.platform == "win32", "Motor Win32")
 class CoordinatorBadgeTests(unittest.TestCase):
+    def test_modes_have_distinct_colors_and_activity_stays_blue(self):
+        for light in (False, True):
+            yellow, green, red = [coord_views.state_colors(coordinator.State(True, mode), light)
+                                  for mode in ('auto', 'on', 'off')]
+            self.assertTrue(all(left == right for left, right in (yellow, green, red)))
+            self.assertGreater(min(yellow[0][:2]), yellow[0][2])
+            self.assertGreater(green[0][1], max(green[0][0], green[0][2]))
+            self.assertGreater(red[0][0], max(red[0][1], red[0][2]))
+            running = coord_views.state_colors(coordinator.State(True, 'auto', active=1), light)
+            self.assertNotEqual(*running)
+            self.assertTrue(all(blue > max(r, g) for r, g, blue, _ in running))
+
     def test_logos_with_unequal_file_margins_share_one_visible_extent(self):
         small_mark = Image.new("RGBA", (100, 100))
         large_mark = Image.new("RGBA", (100, 100))

@@ -1,5 +1,11 @@
 # Historial de cambios
 
+## [3.3.7] - 2026-11-28
+
+- Saldo de resets otorgados por cuenta en las tarjetas de Codex, con acceso a su tipo y vencimiento.
+- Contador general de resets en la barra de tareas desactivado por defecto, con una opción en el menú de bandeja.
+- El Coordinador usa amarillo en **A pedido**, verde en **Activado** y rojo en **Desactivado**. Durante una corrida mantiene la animación celeste y azul.
+
 ## [3.3.6] - 2026-11-28
 
 - Cada corrida del Coordinador abre una ficha con el proyecto, el título y los IDs de origen y destino cuando el IDE los informa.

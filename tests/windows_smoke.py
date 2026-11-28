@@ -276,12 +276,35 @@ def scenarios():
     check('Distancia uniforme por proveedor', len(coords) > 2 and
           max(coords[i+1][0]-coords[i][0] for i in range(len(coords)-1))-
           min(coords[i+1][0]-coords[i][0] for i in range(len(coords)-1)) < .01)
-    check('Cuenta otorgamientos y excluye reinicios automáticos', a.reset_count == '2' and len(a.resets) == 3)
+    check('Contador general oculto por defecto', a.reset_hit is None and not a.show_reset_total)
+    pill_width = a._pill_frame.width
+    a.command('toggle'); yield 400
+    reset_buttons = {key: draw.keywords['count'] for key, (_, draw) in a._panel_controls.buttons.items()
+                     if key.startswith('resets:')}
+    check('Cada tarjeta de Codex tiene su saldo', reset_buttons == {'resets:0': '2', 'resets:1': '0'})
+    hover('resets:0'); yield app.BUTTON_TIP_MS+100
+    check('El tooltip del saldo identifica la cuenta', a.panel_tipw.visible and 'Personal' in a._panel_tip_key[1])
+    send(0x201, 'resets:0'); send(0x202, 'resets:0'); yield 400
+    check('Saldo de Personal abre su propio detalle con vencimiento', a.reset_panel and
+          set(a.panel_hits) == {'close', 'back'} and len(a.resets) == 2 and
+          all('Personal' in name for name, _, _ in a.resets) and ' · ' in a.resets[0][2])
+    a.rows[:2] = reversed(a.rows[:2]); a.render_panel()
+    check('El detalle sigue ligado a la cuenta si cambia el orden', all('Personal' in name for name, _, _ in a.resets))
+    a.rows[:2] = reversed(a.rows[:2])
+    send(0x201, 'back'); send(0x202, 'back'); yield 400
+    check('La flecha vuelve a las tarjetas', a.panel_open and not a.reset_panel and 'resets:1' in a.panel_hits)
+    send(0x201, 'resets:1'); send(0x202, 'resets:1'); yield 400
+    check('Business muestra su propio saldo cero', a.resets == [('Codex · Business', '0 disponibles', '—')])
+    send(0x201); send(0x202); yield 400
+    closed('Cierra detalle por cuenta')
+    a.command('reset_total'); yield 100
+    check('Contador general se activa desde la opción', a.cfg['show_reset_total'] and a.reset_hit is not None and
+          a.reset_count == '2' and a._pill_frame.width > pill_width)
     x1,y1,x2,y2 = a.reset_hit
     a.pill_event('click', (x1+x2)//2, (y1+y2)//2)
     yield 400
-    check('Píldora de reinicios abre su propia vista', a.panel_open and a.reset_panel and
-          set(a.panel_hits) == {'close'})
+    check('Contador general abre todos los otorgamientos', a.panel_open and a.reset_panel and
+          set(a.panel_hits) == {'close'} and len(a.resets) == 3)
     hover('close'); yield app.BUTTON_TIP_MS+100
     check('Cerrar reinicios tiene su propio tooltip', a.panel_tipw.visible and
           a._panel_tip_key[1] == 'Cerrar resets otorgados')
@@ -290,6 +313,9 @@ def scenarios():
     a._pill_frame.save(out/'pildora-compacta.png')
     send(0x201); send(0x202); yield 400
     closed('Cierra la vista de reinicios')
+    a.command('reset_total'); yield 100
+    check('Contador general vuelve a ocultarse', not a.cfg['show_reset_total'] and a.reset_hit is None and
+          a._pill_frame.width == pill_width)
 
     taskbar = a.tb
     a.tb = {'edge': 'bottom', 'rect': (0, 800, 1200, 840), 'tray_left': 1080}
