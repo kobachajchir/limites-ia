@@ -1,5 +1,10 @@
 # Historial de cambios
 
+## [3.3.3] - 2026-11-28
+
+- Los logos del Coordinador se normalizan al mismo tamaño visible y se separan con un recorte alrededor del pensador, arriba y al frente.
+- Halo verde conectado, rojizo apagado y destello celeste a azul durante una corrida, con variante fija para movimiento reducido.
+
 ## [3.3.2] - 2026-11-28
 
 - El contador de la píldora usa los resets otorgados y disponibles para canje que informa Codex por cuenta.

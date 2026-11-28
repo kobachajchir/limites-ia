@@ -238,7 +238,7 @@ class App:
         self._rebuild_pill()
 
     def _rebuild_pill(self):
-        self._pill_frame, self.coord_hit = coord_views.attach_pill(
+        self._pill_frame, self.coord_hit, self._coord_glow = coord_views.attach_pill(
             self._pill_base, self.t, self.u, self.coord_state, self.layout)
         self._pill_frame, self.reset_hit = views.reset_badge(
             self._pill_frame, self.t, self.u, self.layout, self.reset_count)
@@ -353,8 +353,8 @@ class App:
         if state != self.coord_state:
             old = self.coord_state
             self.coord_state = state
-            if (old.pair, bool(old.active), old.mode, old.installed) != (
-                    state.pair, bool(state.active), state.mode, state.installed):
+            if (old.pair, bool(old.active), old.mode, old.installed, old.error) != (
+                    state.pair, bool(state.active), state.mode, state.installed, state.error):
                 self._rebuild_pill()
             if self.panel_open and self.coord_side and not self.reset_panel and not self.anim:
                 self.render_panel()
@@ -365,8 +365,8 @@ class App:
 
     def _coord_frame(self):
         self._coord_after = None
-        if self.coord_state.active and self.motion and self.show_bubble and not self.pill.dragging:
-            image = coord_views.activity_frame(self._pill_frame, self.coord_hit, self.t['light'],
+        if self._coord_glow and self.motion and self.show_bubble and not self.pill.dragging:
+            image = coord_views.activity_frame(self._pill_frame, self.coord_hit, self._coord_glow,
                                                 time.monotonic()/1.45)
             self._present_pill(image)
             self._schedule_coord_frame()

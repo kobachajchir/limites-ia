@@ -4,7 +4,7 @@ Widget para **Windows 11** que reúne el margen de uso de varias cuentas de IA e
 
 ![Panel con datos de demostración](docs/panel-demo.png)
 
-**Versión 3.3.2.** Proyecto independiente, sin afiliación con OpenAI, Anthropic o Google.
+**Versión 3.3.3.** Proyecto independiente, sin afiliación con OpenAI, Anthropic o Google.
 
 ## Qué muestra
 
@@ -56,7 +56,7 @@ La hora corresponde a la zona horaria local de Windows, en formato 24 h. Ejemplo
 
 ## Coordinador
 
-La sección junto a los anillos muestra dos logos superpuestos, con el **pensador al frente** y el **ejecutor detrás**. El punto azul sólido indica modo **Activo**, el círculo azul indica **A pedido** y el punto gris indica **Apagado** o skill ausente. Durante una corrida, el borde inferior se enciende y un brillo azul lo recorre. El movimiento reducido conserva un borde fijo.
+La sección junto a los anillos muestra dos logos del mismo tamaño visible. El **pensador va arriba y delante** y el **ejecutor abajo y detrás**. La separación deja ver el fondo en el tema transparente y usa el color del tema en claro y oscuro. En reposo, el halo verde indica conexión disponible y el rojizo indica Coordinador apagado o no disponible. El círculo verde indica **A pedido**, y el punto verde sólido indica **Activo**. Durante una corrida, el halo se desplaza del pensador en celeste hacia el ejecutor en azul. Con movimiento reducido, ambos colores quedan fijos.
 
 Hacé clic en los logos superpuestos o en la flecha del encabezado para abrir el panel lateral. En **Roles y carpetas…**, elegí dos agentes distintos y, si querés conservar acceso al historial, agregá la raíz de cada proyecto que contiene `.coord`. El lateral muestra hasta tres corridas con prioridad para las activas.
 
