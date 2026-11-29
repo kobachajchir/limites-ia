@@ -1088,11 +1088,11 @@ class App:
             return "Actualizando límites…" if self._refresh_jobs else "Actualizar límites"
         if button == views.FAST_TOGGLE:
             if self._fast_pending:
-                return 'Guardando Fast Mode…'
+                return 'Modo Fast · Guardando…'
             if self._fast_mode is None:
-                return 'No se pudo leer la configuración de Codex'
-            action = 'Desactivar' if self._fast_mode else 'Activar'
-            return f'{action} Fast Mode por defecto en Codex'
+                return 'Modo Fast · No se pudo leer la configuración de Codex'
+            action = 'desactivar' if self._fast_mode else 'activar'
+            return f'Modo Fast · 2×–2,5× de cuota según el modelo · Clic para {action}'
         if button == "settings":
             return "Configurar cuentas"
         if button == "coord:panel":

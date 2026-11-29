@@ -422,7 +422,7 @@ def with_backdrop(image, backdrop, margin, radius):
 
 def _fast_button(c, box, hover, amount, *, t, u, active, pending, motion, wave=None):
     x1, y1, x2, y2 = box
-    cy = (y1+y2)/2
+    cx, cy = (x1+x2)/2, (y1+y2)/2
     inset = amount*u if motion else 0
     gold = (132, 84, 0, 255) if t['light'] else (255, 209, 112, 255)
     bg = t['panel_bg']
@@ -432,9 +432,10 @@ def _fast_button(c, box, hover, amount, *, t, u, active, pending, motion, wave=N
     color = gold if active else t['sub'] if active is not None else t['faint']
     outline = solid(fill, ui.with_alpha(gold, 115)) if active else None
     c.rrect(x1+inset, y1+inset, x2-inset, y2-inset, 8*u, fill=fill, outline=outline, width=u)
-    c.text(x1+11*u, cy, 'Fast', 10*u, 'semibold', fill=color)
-    c.text(x2-9*u, cy, '…' if pending else '—' if active is None else 'Sí' if active else 'No',
-           9*u, 'semibold', fill=color, anchor='rm')
+    if pending:
+        c.text(cx, cy, '…', 12*u, 'semibold', fill=color, anchor='mm')
+    else:
+        _glyph(c, 'fast', cx, cy-u, 14*u, color)
 
     if wave is not None:
         left, right = x1+8*u, x2-8*u
@@ -480,7 +481,7 @@ def panel(rows, t, u, now, last_refresh, hover_btn=None, press_btn=None, press_a
         hits[name] = b
         bx -= bw + 6 * u
     if any(ui.kind_of(row['account']) == 'codex' for row in rows):
-        b = (bx-61*u, y0+15*u, bx, y0+45*u)
+        b = (bx-30*u, y0+15*u, bx, y0+45*u)
         draw = partial(_fast_button, t=t, u=u, active=fast_mode, pending=fast_pending, motion=motion)
         if controls is None:
             draw(c, b, hover_btn == FAST_TOGGLE, press_amount if press_btn == FAST_TOGGLE else 0)
@@ -585,7 +586,10 @@ def _row(c, t, u, r, x1, y, x2, rh, now, motion):
 def _glyph(c, kind, cx, cy, s, color):
     w = max(1, int(c.s(1.6 * s / 13)))
     h = s / 2.0
-    if kind == "reset_count":
+    if kind == 'fast':
+        points = ((.16, -1), (-.66, .13), (-.13, .13), (-.24, 1), (.66, -.15), (.12, -.15))
+        c.d.polygon([(c.s(cx+x*h), c.s(cy+y*h)) for x, y in points], fill=color)
+    elif kind == "reset_count":
         c.circle(cx, cy, h*.84, outline=color, width=max(.8, s*.09))
         c.d.line(c.box(cx, cy-h*.55, cx, cy), fill=color, width=w)
         c.d.line(c.box(cx, cy, cx+h*.36, cy+h*.22), fill=color, width=w)
