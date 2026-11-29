@@ -156,19 +156,24 @@ class Canvas:
             self.circle(cx, cy, s * 0.7, fill=color)
 
     def logo(self, kind, cx, cy, size, light_bg=False):
-        """Logo de la app como silueta plana de un solo color (todos con el mismo estilo).
-        Devuelve False si no hay archivo."""
-        name = {"codex": "chatgpt-on-dark", "claude": "claude", "antigravity": "antigravity"}.get(kind)
+        """Dibuja el logo local si está disponible."""
+        chatgpt = "chatgpt-on-light" if light_bg else "chatgpt-on-dark"
+        name = {"codex": chatgpt, "claude": "claude", "antigravity": "antigravity"}.get(kind)
         im = load_logo(name) if name else None
+        tint = kind == "claude"
+        if im is None and kind == "codex" and light_bg:
+            im, tint = load_logo("chatgpt-on-dark"), True
         if im is None:
             return False
         px = max(2, int(round(self.s(size))))
-        alpha = im.getchannel("A").resize((px, px), Image.LANCZOS)
-        tint = (30, 31, 36) if light_bg else (246, 247, 250)
-        lg = Image.new("RGBA", (px, px), tint + (255,))
-        lg.putalpha(alpha)
-        self.img.alpha_composite(lg, (int(round(self.s(cx) - px / 2.0)), int(round(self.s(cy) - px / 2.0))))
-        self.d = ImageDraw.Draw(self.img, "RGBA")
+        factor = px / max(im.size)
+        logo = im.resize(tuple(max(1, round(edge * factor)) for edge in im.size), Image.LANCZOS)
+        if tint:
+            color = (30, 31, 36, 255) if light_bg else (246, 247, 250, 255)
+            silhouette = Image.new("RGBA", logo.size, color)
+            silhouette.putalpha(logo.getchannel("A"))
+            logo = silhouette
+        self.img.alpha_composite(logo, (round(self.s(cx) - logo.width / 2), round(self.s(cy) - logo.height / 2)))
         return True
 
     def mark(self, kind, cx, cy, size, color, light_bg=False, dot=None, bg=None):
@@ -192,7 +197,10 @@ _logos = {}
 def load_logo(name):
     if name not in _logos:
         try:
-            _logos[name] = Image.open(os.path.join(ASSETS, name + ".png")).convert("RGBA")
+            with Image.open(os.path.join(ASSETS, name + ".png")) as image:
+                logo = image.convert("RGBA")
+            bounds = logo.getbbox()
+            _logos[name] = logo.crop(bounds) if bounds else None
         except OSError:
             _logos[name] = None
     return _logos[name]

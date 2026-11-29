@@ -13,11 +13,12 @@ import tkinter as tk
 from tkinter import filedialog, ttk
 from pathlib import Path
 
-from . import (coordinator, coord_chat, coord_expression, coord_models, coord_views, core, ui, usage_ledger,
-               views, winshell)
+from . import (codex_speed, coordinator, coord_chat, coord_expression, coord_install, coord_models, coord_views,
+               core, ui, usage_ledger, views, winshell)
 from .widget import CalibrateDialog, ManualDialog, Settings, single_instance
 
 ANIM_MS = 190
+FAST_WAVE_MS = 260
 BUTTON_TIP_MS = 400
 MODE_SLIDE_SECONDS = .16
 BLUR_LEVELS = ((0, "Desactivado"), (18, "Suave"), (36, "Medio"), (64, "Intenso"))
@@ -79,6 +80,9 @@ class App:
         self.panel_m = 0
         self._panel_controls = None
         self._panel_hot = set()
+        self._fast_mode = None
+        self._fast_pending = False
+        self._fast_wave_after = None
         self._panel_tip_after = None
         self._panel_tip_button = None
         self._panel_tip_key = None
@@ -172,6 +176,13 @@ class App:
                     self.panel_event(*val)
                 elif kind == "outside":
                     self.outside_event(*val)
+                elif kind == "fast_saved":
+                    self._fast_pending = False
+                    if self.panel_open and not self.anim:
+                        self.render_panel()
+                    if val:
+                        from tkinter import messagebox
+                        messagebox.showerror('Fast Mode de Codex', val, parent=self.root)
                 elif kind == "coord_state":
                     self.coord_reading = False
                     script, state, checked = val
@@ -958,6 +969,13 @@ class App:
         except (OSError, ValueError):
             return {}
 
+    def _coord_install(self):
+        if self.coord_dialog:
+            self.coord_dialog.lift()
+        else:
+            self._hide_panel_tip()
+            self.coord_dialog = coord_install.InstallDialog(self)
+
     def _coord_settings(self):
         if self.coord_dialog:
             self.coord_dialog.lift()
@@ -1004,6 +1022,10 @@ class App:
             self.coord_dialog = None
             win.destroy()
 
+        def install_more():
+            dismiss()
+            self._coord_install()
+
         status = tk.StringVar(win)
 
         def save():
@@ -1020,8 +1042,10 @@ class App:
         ttk.Button(body, text="Agregar carpeta…", command=add).grid(row=6, column=0, sticky="w", pady=6)
         ttk.Button(body, text="Quitar seleccionada", command=remove).grid(row=6, column=1, sticky="w", pady=6)
         ttk.Label(body, textvariable=status).grid(row=7, column=0, columnspan=2, sticky="w")
-        ttk.Button(body, text="Cancelar", command=dismiss).grid(row=8, column=0, sticky="w", pady=(8, 0))
-        ttk.Button(body, text="Guardar", command=save).grid(row=8, column=1, sticky="e", pady=(8, 0))
+        ttk.Button(body, text="Instalar skill en otros agentes…", command=install_more).grid(
+            row=8, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        ttk.Button(body, text="Cancelar", command=dismiss).grid(row=9, column=0, sticky="w", pady=(8, 0))
+        ttk.Button(body, text="Guardar", command=save).grid(row=9, column=1, sticky="e", pady=(8, 0))
         body.columnconfigure(1, weight=1)
         win.protocol("WM_DELETE_WINDOW", dismiss)
         win.bind("<Escape>", lambda event: dismiss())
@@ -1062,10 +1086,19 @@ class App:
             return "Ver resets otorgados · " + account.get("name", "Codex")
         if button == "refresh":
             return "Actualizando límites…" if self._refresh_jobs else "Actualizar límites"
+        if button == views.FAST_TOGGLE:
+            if self._fast_pending:
+                return 'Guardando Fast Mode…'
+            if self._fast_mode is None:
+                return 'No se pudo leer la configuración de Codex'
+            action = 'Desactivar' if self._fast_mode else 'Activar'
+            return f'{action} Fast Mode por defecto en Codex'
         if button == "settings":
             return "Configurar cuentas"
         if button == "coord:panel":
             return "Plegar Coordinador" if self.coord_side else "Abrir lateral del Coordinador"
+        if button == coord_views.INSTALL:
+            return "Abrir el asistente de instalación del Coordinador"
         if button == "coord:settings":
             return "Guardando configuración…" if self.coord_pending else "Configurar roles y carpetas"
         if button == "coord:communication":
@@ -1191,12 +1224,52 @@ class App:
                                           reveal=self._comm_progress)
                 self.panel.patch_image(pos, tile)
 
+    def _toggle_fast(self):
+        if self._fast_pending or self._fast_mode is None:
+            return
+        enable = not self._fast_mode
+        self._fast_pending = True
+        self.render_panel()
+
+        def save():
+            error = None
+            try:
+                codex_speed.set_fast(enable)
+            except (OSError, RuntimeError) as exc:
+                error = str(exc)
+            self.q.put(('fast_saved', error))
+
+        threading.Thread(target=save, daemon=True).start()
+
+    def _start_fast_wave(self):
+        if self._fast_wave_after is not None:
+            self.root.after_cancel(self._fast_wave_after)
+            self._fast_wave_after = None
+        if self.motion and self._fast_mode:
+            self._paint_fast_wave(time.monotonic())
+
+    def _paint_fast_wave(self, started):
+        self._fast_wave_after = None
+        controls = self._panel_controls
+        key = views.FAST_TOGGLE
+        if (not self.panel_open or self.anim or self._fast_pending or not self._fast_mode or
+                not controls or key not in controls.buttons):
+            return
+        phase = min(1., (time.monotonic()-started)*1000/FAST_WAVE_MS)
+        tile = controls.tile(key, self.hover_btn == key, self.press_amount if self.press_btn == key else 0,
+                             wave=phase if phase < 1 else None)
+        self.panel.patch_image(*tile)
+        self.panel.update(alpha=self._panel_alpha)
+        if phase < 1:
+            self._fast_wave_after = self.root.after(16, self._paint_fast_wave, started)
+
     def render_panel(self, present=True, capture=False):
         # Eventos leave/move encolados antes de hide nunca deben resucitar la ventana.
         if not self.panel_open:
             return
         rows = self.view_rows()
         now = time.time()
+        previous_fast = self._fast_mode
         if self.reset_panel:
             account = self._reset_account
             reset_rows = rows
@@ -1222,6 +1295,8 @@ class App:
             img, self.panel_hits, self.panel_m, controls = views.reset_panel(
                 self.resets, theme, self.panel_u, self.motion, account.get("name", "Codex") if account else None)
         else:
+            if not self._fast_pending:
+                self._fast_mode = codex_speed.fast_enabled()
             self._panel_accounts = [row["account"] for row in rows]
             controls = {}
             img, self.panel_hits, self.panel_m = views.panel(
@@ -1230,7 +1305,7 @@ class App:
                 coord_pending=self.coord_pending, coord_button=True, controls=controls,
                 mode_selection=self._mode_position(), pending_mode=self._coord_saving_mode,
                 comm_reveal=self._comm_progress, comm_layout=self._comm_open or self._comm_slide is not None,
-                expr_position=self._expr_position())
+                expr_position=self._expr_position(), fast_mode=self._fast_mode, fast_pending=self._fast_pending)
         if backdrop is not None:
             img = views.with_backdrop(img, backdrop, self.panel_m, theme['panel_r'] * self.panel_u)
         self._panel_controls = views.PanelControls(img, controls, theme, backdrop)
@@ -1239,6 +1314,8 @@ class App:
         self._paint_panel_controls(present, x, y)
         if self.panel_tipw.visible:
             self._show_panel_tip()
+        if present and self._fast_mode and not previous_fast:
+            self._start_fast_wave()
         return x, y
 
     def _paint_panel_controls(self, present=True, x=None, y=None):
@@ -1361,9 +1438,11 @@ class App:
                 self.panel.hide()
                 self._backdrop = None
             self.anim = None
+            if kind == 'open':
+                self._start_fast_wave()
 
     def panel_event(self, kind, x, y):
-        if not self.panel_open:
+        if not self.panel_open or isinstance(self.coord_dialog, coord_install.InstallDialog):
             return
         btn = None
         for name, (x1, y1, x2, y2) in self.panel_hits.items():
@@ -1407,10 +1486,14 @@ class App:
                 self._toggle_resets(account)
             elif btn == "refresh":
                 self.refresh()
+            elif btn == views.FAST_TOGGLE:
+                self._toggle_fast()
             elif btn == "settings":
                 Settings(self)
             elif btn == "coord:panel":
                 self._toggle_coord()
+            elif btn == coord_views.INSTALL:
+                self._coord_install()
             elif btn == "coord:settings":
                 self._coord_settings()
             elif btn == "coord:communication":

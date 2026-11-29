@@ -16,21 +16,26 @@ $target = [IO.Path]::GetFullPath($Destino)
 $source = [IO.Path]::GetFullPath($PSScriptRoot)
 if ($target -ne $source) {
     New-Item -ItemType Directory -Path $target -Force | Out-Null
-    foreach ($name in @('LimitesIA.pyw','limites_ia','conectar.py','conectar_coordinador.py','codex-login.ps1','requirements.txt')) {
+    foreach ($name in @('LimitesIA.pyw','limites_ia','skill','conectar.py','conectar_coordinador.py','codex-login.ps1','requirements.txt')) {
         Copy-Item -LiteralPath (Join-Path $source $name) -Destination $target -Recurse -Force
     }
+    $docs = Join-Path $target 'docs'
+    New-Item -ItemType Directory -Path $docs -Force | Out-Null
+    Copy-Item -LiteralPath (Join-Path $source 'docs/coordinador-demo.png') -Destination $docs -Force
 }
+& $Python (Join-Path $target 'limites_ia/brand_icons.py')
 $pyw = Join-Path (Split-Path $Python) 'pythonw.exe'
 if (-not (Test-Path -LiteralPath $pyw)) { $pyw = $Python }
 $shell = New-Object -ComObject WScript.Shell
 $programs = [Environment]::GetFolderPath('Programs')
-$shortcut = $shell.CreateShortcut((Join-Path $programs 'Límites IA.lnk'))
+$shortcutName = 'L' + [char]0xED + 'mites IA.lnk'
+$shortcut = $shell.CreateShortcut((Join-Path $programs $shortcutName))
 $shortcut.TargetPath = $pyw
 $shortcut.Arguments = '"' + (Join-Path $target 'LimitesIA.pyw') + '"'
 $shortcut.WorkingDirectory = $target
 $shortcut.Save()
 if ($Inicio) {
-    Copy-Item -LiteralPath (Join-Path $programs 'Límites IA.lnk') -Destination ([Environment]::GetFolderPath('Startup')) -Force
+    Copy-Item -LiteralPath (Join-Path $programs $shortcutName) -Destination ([Environment]::GetFolderPath('Startup')) -Force
 }
 if ($Conectar) {
     & $Python (Join-Path $target 'conectar.py')

@@ -138,6 +138,10 @@ Límites IA busca la skill instalada en las carpetas de usuario de los agentes. 
 
 ### Instalar la skill Coordinador
 
+En el panel del Coordinador, hacé clic en **Instalar skill** y elegí los agentes que van a usarla.
+El asistente copia la skill incluida y configura el agente y el intérprete de Python en cada copia.
+Para instalarla en más agentes, abrí **Roles y carpetas… → Instalar skill en otros agentes…**.
+
 El repositorio incluye la skill en [`skill/coordinador`](skill/coordinador): `SKILL.md`, el CLI `scripts/coord.py`, los módulos `limites_ia_*.py` y el registro de agentes `config/agents.json`. Copiala a la carpeta de skills de cada agente que vaya a usarla:
 
 ```powershell

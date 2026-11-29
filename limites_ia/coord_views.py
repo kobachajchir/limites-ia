@@ -367,6 +367,40 @@ def _comm_body(c, box, _hover, _amount, *, u, t, stats, initial, reveal=None):
     c.text(x, y2-11*u, 'Tokens incluyen contexto y trabajo.', 8.4*u, fill=muted)
 
 
+INSTALL = 'coord:install'
+
+
+def _install_button(c, box, hover, pressed, *, u, t):
+    x1, y1, x2, y2 = box
+    inset = pressed * u
+    color = (0, 78, 162, 255) if t['light'] else (31, 103, 194, 255)
+    if hover:
+        color = ui.blend(color, (87, 165, 255, 255), .24)
+    c.rrect(x1+inset, y1+inset, x2-inset, y2-inset, 8*u, fill=color)
+    c.text((x1+x2)/2, (y1+y2)/2, 'Instalar skill', 11*u, 'semibold',
+           fill=(255, 255, 255, 255), anchor='mm')
+
+
+def _install_overlay(c, t, u, bounds, hits, controls, hover, press, amount):
+    x1, y1, x2, y2 = bounds
+    region = tuple(round(coord) for coord in c.box(*bounds))
+    underlay = c.img.crop(region).filter(ImageFilter.GaussianBlur(c.s(5*u)))
+    tint = Image.new('RGBA', underlay.size, ui.with_alpha(t['panel_bg'], 172))
+    blur = Image.alpha_composite(underlay, tint)
+    mask = Image.new('L', blur.size)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, blur.width-1, blur.height-1), radius=c.s(8*u), fill=255)
+    c.img.paste(blur, region[:2], mask)
+    cx, cy = (x1+x2)/2, (y1+y2)/2
+    button = cx-63*u, cy-15*u, cx+63*u, cy+15*u
+    draw = partial(_install_button, u=u, t=t)
+    hits[INSTALL] = button
+    if controls is None:
+        draw(c, button, hover == INSTALL, amount if press == INSTALL else 0)
+    else:
+        controls[INSTALL] = (button, draw)
+    c.text(cx, cy+32*u, 'Activá los controles del Coordinador', 9.5*u, anchor='mm')
+
+
 def sidebar(c, t, u, x, y, h, state, hover, press, amount, hits, pending, controls=None,
             selection=None, pending_mode=None, comm_reveal=0, comm_layout=False, expr_position=None):
     from .views import solid
@@ -477,11 +511,11 @@ def sidebar(c, t, u, x, y, h, state, hover, press, amount, hits, pending, contro
         cell = (x1+3*u+i*width, track[1], x1+3*u+(i+1)*width, track[3])
         if enabled:
             hits[item] = cell
-        if controls is not None:
+        if controls is not None and state.installed:
             controls[item] = (cell, None)  # zona de interacción de la ranura compartida
     chosen = MODE_ORDER.index(state.mode) if selection is None else selection
     draw = partial(_mode_track, u=u, t=t, enabled=enabled, selected=chosen)
-    if controls is None:
+    if controls is None or not state.installed:
         draw(c, track, False, 0)
     else:
         controls[MODE_STRIP] = (track, draw)
@@ -489,9 +523,6 @@ def sidebar(c, t, u, x, y, h, state, hover, press, amount, hits, pending, contro
     if pending_mode:
         prefix = f'{coord.MODES[pending_mode]} · Guardando'
         description = MODE_HELP[pending_mode]
-    elif not state.installed:
-        prefix = 'Skill no instalada'
-        description = ('Instalá Coordinador para elegir', 'cómo colaboran los agentes.')
     else:
         prefix = coord.MODES[state.mode]
         description = MODE_HELP[state.mode]
@@ -499,6 +530,8 @@ def sidebar(c, t, u, x, y, h, state, hover, press, amount, hits, pending, contro
     c.text(x1, y+253*u, prefix, 10.5*u, 'semibold', fill=mode_color)
     for i, line in enumerate(description):
         c.text(x1, y+(269+i*13)*u, c.fit(line, 10*u, 'regular', x2-x1), 10*u, fill=muted)
+    if not state.installed:
+        _install_overlay(c, t, u, (x1, y+42*u, x2, y+290*u), hits, controls, hover, press, amount)
     button('coord:settings', 'Roles y carpetas…', x1, y+300*u, x2-x1)
     active_tasks = sum(task.status == 'running' for task in state.tasks)
     activity = f'Tareas · {active_tasks} en curso' if active_tasks else 'Tareas recientes'

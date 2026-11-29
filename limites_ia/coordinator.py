@@ -170,11 +170,23 @@ class State:
         return self.thinker, self.executor
 
 
+def skill_dir(agent):
+    home = Path.home()
+    base = {
+        'codex': os.environ.get('CODEX_HOME') or home / '.codex',
+        'claude': os.environ.get('CLAUDE_CONFIG_DIR') or home / '.claude',
+        'antigravity': home / '.gemini' / 'config',
+        'gemini-cli': home / '.gemini',
+    }[agent]
+    return Path(base).expanduser() / 'skills' / 'coordinador'
+
+
 def find_script():
     override = os.environ.get('LIMITES_IA_COORD_SCRIPT')
-    candidates = [Path(override)] if override else [
-        Path.home() / folder / 'skills' / 'coordinador' / 'scripts' / 'coord.py'
-        for folder in ('.codex', '.claude', '.gemini/config', '.agents')]
+    candidates = [Path(override).expanduser()] if override else []
+    candidates += [folder / 'scripts' / 'coord.py' for folder in (
+        *(skill_dir(agent) for agent in ('codex', 'claude', 'antigravity', 'gemini-cli')),
+        Path.home() / '.agents' / 'skills' / 'coordinador')]
     return next((path for path in candidates if path.is_file()), None)
 
 

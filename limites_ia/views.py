@@ -4,7 +4,7 @@ import os
 import time
 import datetime as dt
 from functools import lru_cache, partial
-from math import ceil, floor
+from math import ceil, floor, pi, sin
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
@@ -300,6 +300,7 @@ def pill_v(rows, t, u, hover=None):
 
 # ====================================================================== panel
 PANEL_W, M = 384, 18          # ancho y margen para la sombra (dp)
+FAST_TOGGLE = 'codex:fast'
 
 
 class PanelCanvas(C):
@@ -419,9 +420,36 @@ def with_backdrop(image, backdrop, margin, radius):
     return Image.alpha_composite(blurred, image)
 
 
+def _fast_button(c, box, hover, amount, *, t, u, active, pending, motion, wave=None):
+    x1, y1, x2, y2 = box
+    cy = (y1+y2)/2
+    inset = amount*u if motion else 0
+    gold = (132, 84, 0, 255) if t['light'] else (255, 209, 112, 255)
+    bg = t['panel_bg']
+    fill = solid(bg, t['pill_hover'] if hover else t['button'])
+    if active:
+        fill = solid(fill, ui.with_alpha(gold, 35 if hover else 23))
+    color = gold if active else t['sub'] if active is not None else t['faint']
+    outline = solid(fill, ui.with_alpha(gold, 115)) if active else None
+    c.rrect(x1+inset, y1+inset, x2-inset, y2-inset, 8*u, fill=fill, outline=outline, width=u)
+    c.text(x1+11*u, cy, 'Fast', 10*u, 'semibold', fill=color)
+    c.text(x2-9*u, cy, '…' if pending else '—' if active is None else 'Sí' if active else 'No',
+           9*u, 'semibold', fill=color, anchor='rm')
+
+    if wave is not None:
+        left, right = x1+8*u, x2-8*u
+        crest = left - 15*u + (right-left + 30*u)*wave
+        for step in range(ceil(left), floor(right)):
+            weight = max(0., 1-abs(step-crest)/(15*u))
+            if weight:
+                height = y2-5.5*u + weight*u*sin((step-crest)*pi/(9*u))
+                c.circle(step, height, u*(.32+.45*weight), fill=ui.blend(fill, gold, weight))
+
+
 def panel(rows, t, u, now, last_refresh, hover_btn=None, press_btn=None, press_amount=0.0, motion=True,
           *, coord_state=None, coord_pending=False, coord_button=False, controls=None,
-          mode_selection=None, pending_mode=None, comm_reveal=0, comm_layout=False, expr_position=None):
+          mode_selection=None, pending_mode=None, comm_reveal=0, comm_layout=False, expr_position=None,
+          fast_mode=False, fast_pending=False):
     side = coord_views.SIDE_WIDTH * u if coord_state is not None else 0
     w, h, W_, H_, m = panel_geometry(len(rows), u, coord_state, comm_layout)
     p = 16 * u
@@ -435,7 +463,6 @@ def panel(rows, t, u, now, last_refresh, hover_btn=None, press_btn=None, press_a
     # cabecera
     x0, y0 = m + side + p, m
     c.text(x0, y0 + 22 * u, "Límites IA", 15 * u, "semibold")
-    c.text(x0, y0 + 41 * u, "Actualizado " + core.fmt_ago(last_refresh, now), 10 * u, fill=t["sub"])
     hits = {}
     bx = m + W_ - p
     buttons = [("close", "close"), ("settings", "gear"), ("refresh", "refresh")]
@@ -452,6 +479,18 @@ def panel(rows, t, u, now, last_refresh, hover_btn=None, press_btn=None, press_a
             controls[name] = (b, draw)
         hits[name] = b
         bx -= bw + 6 * u
+    if any(ui.kind_of(row['account']) == 'codex' for row in rows):
+        b = (bx-61*u, y0+15*u, bx, y0+45*u)
+        draw = partial(_fast_button, t=t, u=u, active=fast_mode, pending=fast_pending, motion=motion)
+        if controls is None:
+            draw(c, b, hover_btn == FAST_TOGGLE, press_amount if press_btn == FAST_TOGGLE else 0)
+        else:
+            controls[FAST_TOGGLE] = (b, draw)
+        if fast_mode is not None and not fast_pending:
+            hits[FAST_TOGGLE] = b
+        bx = b[0]-6*u
+    updated = c.fit('Actualizado ' + core.fmt_ago(last_refresh, now), 10*u, 'regular', bx-x0)
+    c.text(x0, y0+41*u, updated, 10*u, fill=t['sub'])
     # filas
     y = m + head
     for index, r in enumerate(rows):

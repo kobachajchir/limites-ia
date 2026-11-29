@@ -4,7 +4,6 @@
 - Pillow se instala por separado y conserva su licencia HPND.
 - Los nombres OpenAI, ChatGPT, Codex, Claude, Anthropic, Google, Gemini, Antigravity y Windows
   pertenecen a sus titulares. No existe afiliación, patrocinio ni garantía de compatibilidad.
-- La carpeta `limites_ia/assets` de la instalación original contenía imágenes de marcas.
-  No se les atribuye la licencia MIT de este proyecto. Esta distribución pública usa
-  los símbolos geométricos de respaldo dibujados por el propio código; esas imágenes
-  originales se conservan únicamente en la instalación local y no se publican.
+- El instalador guarda los iconos de [OpenAI](https://openai.com/brand/) y [Google Antigravity](https://antigravity.google/press)
+  en la carpeta local `limites_ia/assets`. Las imágenes pertenecen a sus titulares y quedan fuera de la licencia MIT y del repositorio.
+  El widget usa sus símbolos de respaldo cuando los archivos no están disponibles.

@@ -10,6 +10,8 @@ if (-not (Test-Path $pyw)) {
     $pyw = Join-Path (Split-Path $py) "pythonw.exe"
 }
 $target = Join-Path $here "LimitesIA.pyw"
+$python = Join-Path (Split-Path $pyw) "python.exe"
+& $python (Join-Path $here "limites_ia/brand_icons.py")
 function New-Shortcut($path) {
     $sh = New-Object -ComObject WScript.Shell
     $lnk = $sh.CreateShortcut($path)
