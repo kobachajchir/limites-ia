@@ -50,6 +50,15 @@ class Run:
     parent: str | None = None
     task_id: str | None = None
     created: float | None = None
+    started: float | None = None
+    ended: float | None = None
+
+
+def _stamp(value):
+    try:
+        return datetime.fromisoformat(value).timestamp() if isinstance(value, str) else None
+    except (OSError, ValueError, OverflowError):
+        return None
 
 
 @dataclass(frozen=True)
@@ -351,8 +360,9 @@ def read_state(script, folders, config_path=None, process_alive=_process_alive):
                     submitted_status = status
                 counts = _exchange(coord_signal.exchange_counts(dict(meta, status=submitted_status), report))
                 chat = coord_chat.from_metadata(meta)
-                runs.append((changed, Run(path.parent.name, agent, role, status, project.name, counts, chat,
-                                          *_relation(meta))))
+                run = Run(path.parent.name, agent, role, status, project.name, counts, chat, *_relation(meta))
+                runs.append((changed, replace(run, started=_stamp(meta.get('started')),
+                                              ended=_stamp(meta.get('ended')))))
         except OSError:
             continue
     ordered = [run for _, run in sorted(runs, key=lambda item: (item[1].status == 'running', item[0]),

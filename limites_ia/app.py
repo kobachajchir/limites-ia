@@ -13,7 +13,8 @@ import tkinter as tk
 from tkinter import filedialog, ttk
 from pathlib import Path
 
-from . import coordinator, coord_chat, coord_expression, coord_models, coord_views, core, ui, views, winshell
+from . import (coordinator, coord_chat, coord_expression, coord_models, coord_views, core, ui, usage_ledger,
+               views, winshell)
 from .widget import CalibrateDialog, ManualDialog, Settings, single_instance
 
 ANIM_MS = 190
@@ -204,6 +205,10 @@ class App:
                 elif kind == "rows":
                     self._refresh_jobs = max(0, self._refresh_jobs-1)
                     self.rows = val
+                    try:
+                        self._ledger().add(val)     # historial para el consumo de cada corrida
+                    except Exception as e:
+                        print("historial:", e, file=sys.stderr)
                     self.last_refresh = time.time()
                     self.render_pill()
                     if self.panel_open and not self.anim:
@@ -432,6 +437,10 @@ class App:
         previous = self._coord_notices.get(notice.run.id)
         if previous and previous.time > notice.time:
             return
+        if not previous or previous.run.status != notice.run.status:
+            # una corrida arrancó o terminó: foto de los límites justo ahora (para medir su consumo)
+            if not self._refresh_jobs:
+                self.refresh()
         self._coord_notices[notice.run.id] = notice
         if len(self._coord_notices) > 64:
             oldest = min(self._coord_notices.values(), key=lambda item: (item.run.status == 'running', item.time))
@@ -571,6 +580,51 @@ class App:
         if self._mode_slide:
             self._mode_after = self.root.after(16, self._mode_frame)
 
+    def _ledger(self):
+        if getattr(self, "_usage_ledger", None) is None:
+            self._usage_ledger = usage_ledger.Ledger()
+        return self._usage_ledger
+
+    def _task_consumption(self, task):
+        """(texto del pensador, texto del ejecutor, {corrida: '5h · sem'}) estimados con el historial."""
+        ledger = self._ledger()
+        per_run = {}
+        for run in task.attempts:
+            start, end = run.started or run.created, run.ended if run.status != 'running' else None
+            items = ledger.consumption(run.agent, start, end)
+            per_run[run.id] = ("%s · %s" % (usage_ledger.summary(items, "5h"), usage_ledger.summary(items, "w"))
+                               if items else "sin datos")
+
+        def window(agent, role):
+            # una sola resta sobre toda la ventana del rol: corridas seguidas no se cuentan dos veces
+            runs = [run for run in task.attempts if run.role == role and run.agent == agent]
+            starts = [run.started or run.created for run in runs if run.started or run.created]
+            if not starts:
+                return []
+            ends = [run.ended for run in runs if run.ended]
+            running = any(run.status == 'running' for run in runs)
+            return ledger.consumption(agent, min(starts), None if running or not ends else max(ends))
+
+        thinker = next((run.agent for run in task.attempts if run.role == 'consult'), self.coord_state.thinker)
+        executors = list(dict.fromkeys(run.agent for run in task.attempts if run.role == 'execute'))
+        if any(run.role == 'consult' for run in task.attempts):
+            think_items = window(thinker, 'consult')
+        else:                                   # el pensador no corrió por el coordinador: toda la tarea
+            starts = [run.started or run.created for run in task.attempts if run.started or run.created]
+            ends = [run.ended for run in task.attempts if run.ended]
+            running = any(run.status == 'running' for run in task.attempts)
+            think_items = ledger.consumption(thinker, min(starts), None if running or not ends else max(ends))                 if starts else []
+
+        def describe(item):
+            text = "%s: 5 h %s · semana %s" % (item["nombre"], usage_ledger.fmt(item["5h"]), usage_ledger.fmt(item["w"]))
+            return text + (" (%s)" % item["nota"] if item["nota"] else "")
+        none = "sin datos (no había fotos del uso en ese momento)"
+        think = "; ".join(describe(i) for i in think_items) or none
+        exe = "; ".join("%s · %s" % (coordinator.AGENTS.get(agent, agent),
+                                     "; ".join(describe(i) for i in window(agent, 'execute')) or none)
+                        for agent in executors) or "no hubo corridas de ejecución"
+        return "%s · %s" % (coordinator.AGENTS.get(thinker, thinker), think), exe, per_run
+
     def _show_coord_task(self, task_id):
         task = next((item for item in self.coord_state.tasks if item.id == task_id), None)
         if task is None:
@@ -599,11 +653,13 @@ class App:
         project = field("Proyecto de la corrida seleccionada", "", 2)
         list_frame = ttk.Frame(body)
         list_frame.grid(row=4, column=0, sticky="ew", pady=(10, 2))
-        table = ttk.Treeview(list_frame, columns=('agent', 'role', 'status', 'id'), show='headings',
+        think_text, exec_text, per_run = self._task_consumption(task)
+        table = ttk.Treeview(list_frame, columns=('agent', 'role', 'status', 'usage', 'id'), show='headings',
                              selectmode='browse', height=min(4, len(runs)))
         table.pack(side="left", fill="x", expand=True)
-        for name, label, width in (('agent', 'Agente', 111), ('role', 'Rol', 64),
-                                   ('status', 'Estado', 102), ('id', 'Corrida', 119)):
+        for name, label, width in (('agent', 'Agente', 104), ('role', 'Rol', 58),
+                                   ('status', 'Estado', 92), ('usage', 'Consumo 5 h · sem', 116),
+                                   ('id', 'Corrida', 112)):
             table.heading(name, text=label)
             table.column(name, width=width)
         if len(runs) > 4:
@@ -612,9 +668,18 @@ class App:
             scroll.pack(side="right", fill="y")
         for run in runs.values():
             table.insert('', 'end', iid=run.id, values=(coordinator.AGENTS[run.agent],
-                         'Piensa' if run.role == 'consult' else 'Ejecuta', coordinator.STATES[run.status], run.id))
+                         'Piensa' if run.role == 'consult' else 'Ejecuta', coordinator.STATES[run.status],
+                         per_run.get(run.id, 'sin datos'), run.id))
         table.selection_set(latest.id)
         table.focus(latest.id)
+        usage = ttk.LabelFrame(body, text="Consumo de la tarea (aproximado)", padding=8)
+        usage.grid(row=11, column=0, sticky="ew", pady=(12, 0))
+        ttk.Label(usage, text="Pensador · " + think_text, wraplength=470, justify="left").pack(anchor="w")
+        ttk.Label(usage, text="Ejecutor · " + exec_text, wraplength=470, justify="left").pack(anchor="w", pady=(4, 0))
+        ttk.Label(usage, foreground="#777", wraplength=470, justify="left", text=(
+            "Es la diferencia del % de cada cuenta entre el inicio y el fin: resolución de 1 % "
+            "(Codex informa enteros) e incluye cualquier otro uso en paralelo de la misma cuenta. "
+            "Si la ventana se reinició en el medio, no se puede calcular.")).pack(anchor="w", pady=(6, 0))
         origin = field("Chat de origen", "", 5)
         session = field("Chat de destino", "", 7)
         shortcuts = ttk.Frame(body)

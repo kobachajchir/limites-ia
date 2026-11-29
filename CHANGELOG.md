@@ -1,5 +1,10 @@
 # Historial de cambios
 
+## [3.6.0] - 2026-11-28
+
+- **Consumo por tarea** en la ficha de detalle (clic en una tarea de Coordinador): columna *Consumo 5 h · sem* por corrida y total aproximado del pensador y del ejecutor. Corridas seguidas sobre la misma cuenta no se cuentan dos veces.
+- Historial de uso `uso_historial.jsonl` (4 días) con una foto por actualización. Al empezar o terminar una corrida se fuerza una actualización para tener la foto justo en ese momento.
+
 ## [3.5.0] - 2026-11-28
 
 - Perfil **Automático** (predeterminado): el sistema sugiere el perfil según la tarea (UI, bug, backend, datos, documentación o general) y explica qué palabras lo delataron. Los perfiles propios pueden declarar `keywords`.

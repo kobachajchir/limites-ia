@@ -4,7 +4,7 @@ Widget para **Windows 11** que reúne el margen de uso de varias cuentas de IA e
 
 ![Panel con datos de demostración](docs/panel-demo.png)
 
-**Versión 3.5.0.** Proyecto independiente, sin afiliación con OpenAI, Anthropic o Google.
+**Versión 3.6.0.** Proyecto independiente, sin afiliación con OpenAI, Anthropic o Google.
 
 ## Qué muestra
 
@@ -115,6 +115,8 @@ El comando conecta las copias de la skill encontradas y guarda el `coord.py` ori
 ### Ver y retomar el chat de una corrida
 
 En **Coordinador → Tareas recientes**, cada fila reúne la consulta, la ejecución y los reintentos vinculados. Hacé clic para ver la lista de corridas y sus estados. Seleccioná una corrida para ver su proyecto y los IDs de origen y de destino. **Abrir Claude Code CLI** y **Abrir Codex CLI** retoman la sesión de cada agente en una terminal. La ficha también conserva el acceso al chat de escritorio de Codex, el enlace de VS Code de Claude y el comando para copiar cuando hay un ID disponible.
+
+**Consumo de la tarea.** La ficha muestra cuánto % de los límites de 5 h y semanal gastó cada corrida (columna *Consumo 5 h · sem*) y, abajo, el total del pensador y del ejecutor. Ningún proveedor informa el consumo de una tarea suelta: Límites IA guarda una foto del % de cada cuenta en cada actualización (`datos/uso_historial.jsonl`, 4 días) y resta la del final menos la del inicio. Es aproximado: resolución de 1 %, incluye otro uso en paralelo de la misma cuenta y no se calcula si la ventana se reinició en el medio. Las corridas anteriores a esta versión muestran *sin datos*.
 
 `delegate --desde <id-de-corrida>` vincula la consulta con la ejecución y `continue` conserva ese vínculo. Para corridas antiguas, Límites IA agrupa una consulta y una ejecución cuando hay una sola coincidencia del mismo título y proyecto dentro de una hora. Para Antigravity, podés buscar la conversación por título con `Ctrl+K` y vincular su ID desde el CLI de la skill. Si actualizás desde una versión anterior, volvé a ejecutar `conectar_coordinador.py` para activar estos vínculos en todas las copias de la skill.
 
