@@ -6,7 +6,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 MODULES = {"limites_ia_signal.py": "coord_signal.py", "limites_ia_modes.py": "coord_rules.py",
-           "limites_ia_chat.py": "coord_chat.py", "limites_ia_models.py": "coord_models.py"}
+           "limites_ia_chat.py": "coord_chat.py", "limites_ia_models.py": "coord_models.py",
+           "limites_ia_expression.py": "coord_expression.py"}
 HOOK = """    # Límites IA: aviso opcional de ciclo de vida. El CLI sigue aunque el widget no esté.
     if "status" in kw:
         try:

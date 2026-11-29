@@ -9,7 +9,17 @@ import os
 import sys
 import time
 
-DIR = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~/.config"), "LimitesIA")
+def _data_dir():  # misma regla que core._data_dir (este script corre suelto, sin importar el paquete)
+    env = os.environ.get("LIMITES_IA_DATA")
+    if env:
+        return env
+    portable = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "datos")
+    if os.path.isdir(portable):
+        return portable
+    return os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~/.config"), "LimitesIA")
+
+
+DIR = _data_dir()
 OUT = os.path.join(DIR, "claude_rate_limits.json")
 
 

@@ -32,6 +32,34 @@ class Profile:
     effort: str = ''
 
 
+def default_profile(agent):
+    """Modelo y razonamiento que el agente usa por defecto (su propia configuración), sin credenciales."""
+    try:
+        if agent == 'codex':
+            home = Path(os.environ.get('CODEX_HOME') or '~/.codex').expanduser()
+            text = (home / 'config.toml').read_text(encoding='utf-8-sig')
+            # sólo claves de primer nivel (antes de la primera [sección])
+            top = text.split('\n[', 1)[0]
+            model = re.search(r'(?m)^model\s*=\s*"([^"]+)"', top)
+            effort = re.search(r'(?m)^model_reasoning_effort\s*=\s*"([^"]+)"', top)
+            return Profile(model.group(1) if model else '', effort.group(1) if effort else '')
+        if agent == 'claude':
+            data = json.loads((Path.home() / '.claude' / 'settings.json').read_text(encoding='utf-8-sig'))
+            model = data.get('model') if isinstance(data.get('model'), str) else ''
+            effort = data.get('effortLevel') if isinstance(data.get('effortLevel'), str) else ''
+            return Profile(model, effort if effort in EFFORT_LABELS else '')
+    except (OSError, ValueError, AttributeError):
+        pass
+    return Profile()
+
+
+def describe(profile, default=False):
+    """'opus · Alto' para mostrar debajo del nombre del agente."""
+    model = profile.model or ('Modelo predeterminado' if not profile.effort else 'Predeterminado')
+    effort = EFFORT_LABELS.get(profile.effort, profile.effort)
+    return ' · '.join(part for part in (model, effort) if part)
+
+
 def valid_model(value):
     return isinstance(value, str) and (value == '' or MODEL_ID.fullmatch(value) is not None)
 

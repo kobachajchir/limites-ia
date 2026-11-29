@@ -18,7 +18,21 @@ import re
 import time
 
 APP_NAME = "LimitesIA"
-CONFIG_DIR = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~/.config"), APP_NAME)
+
+
+def _data_dir():
+    """Carpeta de datos: 1) LIMITES_IA_DATA, 2) 'datos' junto al programa (instalación portable, p. ej. en D:),
+    3) %APPDATA%\\LimitesIA. La portable evita el AppData aislado de las apps de la Tienda (MSIX)."""
+    env = os.environ.get("LIMITES_IA_DATA")
+    if env:
+        return env
+    portable = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "datos")
+    if os.path.isdir(portable):
+        return portable
+    return os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~/.config"), APP_NAME)
+
+
+CONFIG_DIR = _data_dir()
 CONFIG_FILE = os.path.join(CONFIG_DIR, "config.json")
 H5 = 5 * 3600
 WEEK = 7 * 24 * 3600

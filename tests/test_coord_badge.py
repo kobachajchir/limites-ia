@@ -47,19 +47,28 @@ class CoordinatorBadgeTests(unittest.TestCase):
                   for frame in (earlier, later)]
         self.assertGreater(change[1][0]+change[1][2], change[0][0]+change[0][2])
         self.assertGreater(change[1][1]+change[1][3], change[0][1]+change[0][3])
+        # Transparente: el margen alrededor del logo delantero NO borra el brillo de atrás.
         alpha = static.getchannel("A")
-        gap = [(x, y) for y in range(10, 27) for x in range(10, 27) if alpha.getpixel((x, y)) == 0]
-        self.assertGreater(len(gap), 8)
-        self.assertTrue(all(frame.getpixel(point)[3] == 0 for frame in (earlier, later) for point in gap))
+        holes = [(x, y) for y in range(10, 27) for x in range(10, 27) if alpha.getpixel((x, y)) == 0]
+        self.assertEqual(holes, [])
+
+    def test_transparent_margin_only_cuts_the_back_logo(self):
+        state = coordinator.State(True, "off")
+        blank = Image.new("RGBA", (100, 38))
+        theme = views.theme("win11")
+        image, box, _ = coord_views.attach_pill(blank, theme, 1.3, state, "horizontal")
+        alpha = image.crop(box).getchannel("A")
+        # sin agujeros donde se superponen los logos, pero con el brillo más tenue que la tinta del logo
+        region = [alpha.getpixel((x, y)) for y in range(10, 27) for x in range(10, 27)]
+        self.assertTrue(all(a > 0 for a in region))
+        self.assertLess(min(region), 255)
 
     def test_opaque_badge_fills_the_gap_with_the_theme_background(self):
         state = coordinator.State(True, "off")
         blank = Image.new("RGBA", (100, 38))
-        transparent, box, _ = coord_views.attach_pill(blank, views.theme("win11"), 1.3, state, "horizontal")
         theme = views.theme("oscuro")
-        opaque, _, _ = coord_views.attach_pill(blank, theme, 1.3, state, "horizontal")
-        transparent, opaque = transparent.crop(box), opaque.crop(box)
+        opaque, box, _ = coord_views.attach_pill(blank, theme, 1.3, state, "horizontal")
+        opaque = opaque.crop(box)
         points = [(x, y) for y in range(10, 27) for x in range(10, 27)
-                  if transparent.getpixel((x, y))[3] == 0]
-        self.assertTrue(points)
-        self.assertTrue(all(opaque.getpixel(point) == (*theme["pill_bg"][:3], 255) for point in points))
+                  if opaque.getpixel((x, y)) == (*theme["pill_bg"][:3], 255)]
+        self.assertGreater(len(points), 8)

@@ -2,6 +2,7 @@
 import ctypes
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -10,7 +11,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import cached_property
 from pathlib import Path
-from . import coord_chat, coord_models, coord_signal
+from . import coord_chat, coord_expression, coord_models, coord_signal
 
 AGENTS = {'claude': 'Claude Code', 'codex': 'Codex', 'antigravity': 'Antigravity',
           'gemini-cli': 'Gemini CLI'}
@@ -129,9 +130,22 @@ class State:
     running_ids: frozenset[str] = frozenset()
     observed: tuple[Run, ...] = ()
     profiles: tuple[tuple[str, coord_models.Profile], ...] = ()
+    expressiveness: int = coord_expression.DEFAULT_LEVEL
+    brief_profile: str = coord_expression.DEFAULT_PROFILE
+    brief_profiles: tuple[tuple[str, str], ...] = ()      # (id, etiqueta)
 
     def profile(self, agent):
         return dict(self.profiles).get(agent, coord_models.Profile())
+
+    def effective_profile(self, agent):
+        """Preferencia del Coordinador o, si no hay, lo que el agente usa por defecto."""
+        mine = self.profile(agent)
+        base = coord_models.default_profile(agent)
+        return coord_models.Profile(mine.model or base.model, mine.effort or base.effort), not (mine.model or mine.effort)
+
+    @property
+    def brief_label(self):
+        return dict(self.brief_profiles).get(self.brief_profile, self.brief_profile)
 
     @cached_property
     def tasks(self):
@@ -349,14 +363,35 @@ def read_state(script, folders, config_path=None, process_alive=_process_alive):
     return State(bool(script), known(mode, MODES, 'auto'),
                  known(thinker, AGENTS, 'claude'), known(executor, AGENTS, 'codex'),
                  len(folders), tuple(ordered[:3]), sum(run.status == 'running' for run in ordered),
-                 config_error, frozenset(run.id for run in ordered if run.status == 'running'), tuple(ordered), profiles)
+                 config_error, frozenset(run.id for run in ordered if run.status == 'running'), tuple(ordered), profiles,
+                 coord_expression.level_of(config), coord_expression.profile_of(config),
+                 tuple((key, label) for key, (label, _) in coord_expression.all_profiles(config).items()))
 
 
-def change(script, mode=None, roles=None, profile=None):
-    """Pasa exclusivamente opciones validadas al CLI instalado de la skill."""
-    if not script or sum(item is not None for item in (mode, roles, profile)) != 1:
+def change(script, mode=None, roles=None, profile=None, expression=None, new_profile=None):
+    """Pasa exclusivamente opciones validadas al CLI instalado de la skill.
+    expression = (nivel 1-5 | None, id de perfil | None); new_profile = (id, etiqueta, instrucciones)."""
+    if not script or sum(item is not None for item in (mode, roles, profile, expression, new_profile)) != 1:
         raise ValueError('Se requiere la skill y un cambio de configuración.')
-    if mode is not None:
+    if new_profile is not None:
+        key, label, text = new_profile
+        if not (isinstance(key, str) and re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,23}', key)) or not text.strip():
+            raise ValueError('Perfil inválido: usá un id corto (a-z, 0-9, - _) e instrucciones.')
+        args = ['perfil', 'add', key, '--label', label or key, '--instrucciones', text.strip()]
+    elif expression is not None:
+        level, brief = expression
+        args = ['config']
+        if level is not None:
+            if type(level) is not int or not 1 <= level <= 5:
+                raise ValueError('La expresividad va de 1 a 5.')
+            args += ['--expresividad', str(level)]
+        if brief is not None:
+            if not re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,23}', brief):
+                raise ValueError('Perfil inválido.')
+            args += ['--perfil', brief]
+        if len(args) == 1:
+            raise ValueError('Nada para cambiar.')
+    elif mode is not None:
         if mode not in MODES:
             raise ValueError('Modo de coordinación inválido.')
         args = ['modo', mode]

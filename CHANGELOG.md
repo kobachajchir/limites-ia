@@ -1,5 +1,15 @@
 # Historial de cambios
 
+## [3.4.0] - 2026-11-28
+
+- **Expresividad del pensador**: selector de 5 niveles en la tarjeta del Coordinador, con perilla animada, descripción del nivel y explicación completa en el tooltip.
+- **Perfiles de pre-instrucciones** (General, UI / diseño, Backend, Datos, Documentación, Corrección de bug y propios), con vista previa de las pautas. Comandos `coord guide`, `coord perfil` y `coord config --perfil/--expresividad`.
+- Las pautas tienen versión: el pensador las lee una vez por chat y `coord delegate --pautas <versión>` frena el envío y muestra las nuevas si el ajuste cambió.
+- Modelo y nivel de razonamiento visibles debajo de cada agente. Las flechas de selección se dibujan, ya que la fuente no tenía el carácter `▾` y mostraba un cuadradito.
+- Íconos de Piensa (burbuja) y Ejecuta (rayo). En el tema transparente, el margen del logo superpuesto ya no corta el brillo de atrás.
+- Codex ya no muestra dos filas *team*: una sesión que cambió de workspace a mitad de camino asigna sus límites a la cuenta que se vio en vivo con ese plan, y se repara el estado afectado.
+- Instalación portable: carpeta `datos` junto al programa (o `LIMITES_IA_DATA`) y `crear-accesos.ps1`, para no depender del `AppData` aislado de las apps de la Tienda.
+
 ## [3.3.9] - 2026-11-28
 
 - Una fila por tarea del Coordinador reúne los estados de consulta, ejecución y reintentos vinculados.

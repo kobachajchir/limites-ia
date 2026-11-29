@@ -13,7 +13,7 @@ import tkinter as tk
 from tkinter import filedialog, ttk
 from pathlib import Path
 
-from . import coordinator, coord_chat, coord_models, coord_views, core, ui, views, winshell
+from . import coordinator, coord_chat, coord_expression, coord_models, coord_views, core, ui, views, winshell
 from .widget import CalibrateDialog, ManualDialog, Settings, single_instance
 
 ANIM_MS = 190
@@ -194,6 +194,11 @@ class App:
                         self._set_coord_state(*snapshot)
                     if attempted_mode and attempted_mode != self.coord_state.mode:
                         self._start_mode_slide(position, self.coord_state.mode)
+                    self._expr_target = None
+                    follow = getattr(self, "_after_coord_save", None)
+                    self._after_coord_save = None
+                    if follow and not error:  # p. ej. elegir el perfil recién creado
+                        self._save_coord(**{follow[0]: follow[1]})
                     if self.panel_open and not self.anim:
                         self.render_panel()
                 elif kind == "rows":
@@ -474,7 +479,7 @@ class App:
         self._reset_account = account
         self.open_panel()
 
-    def _save_coord(self, *, mode=None, roles=None, profile=None):
+    def _save_coord(self, *, mode=None, roles=None, profile=None, expression=None, new_profile=None):
         if not self.coord_script or self.coord_pending:
             return
         position = self._mode_position()
@@ -490,13 +495,47 @@ class App:
         def save():
             error = None
             try:
-                coordinator.change(script, mode=mode, roles=roles, profile=profile)
+                coordinator.change(script, mode=mode, roles=roles, profile=profile, expression=expression,
+                                   new_profile=new_profile)
             except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired):
                 error = ("No se pudo guardar el cambio. Revisá la instalación de la skill "
                          "y su configuración global.")
             self.q.put(("coord_saved", (error, (script, coordinator.read_state(script, folders)))))
 
         threading.Thread(target=save, daemon=True).start()
+
+    EXPR_SLIDE_SECONDS = 0.24
+
+    def _expr_position(self):
+        """Posición (1..5, con decimales) de la perilla de expresividad: animada hacia el destino."""
+        slide = getattr(self, "_expr_slide", None)
+        target = getattr(self, "_expr_target", None)
+        if slide is None:
+            return float(target if target is not None else self.coord_state.expressiveness)
+        start, end, started = slide
+        k = min(1.0, (time.monotonic() - started) / self.EXPR_SLIDE_SECONDS)
+        return start + (end - start) * ui.ease_out(k)
+
+    def _set_expressiveness(self, level):
+        start = self._expr_position()
+        self._expr_target = level                    # se ve al instante, aunque se esté guardando
+        self._expr_slide = (start, float(level), time.monotonic()) if self.motion else None
+        self._save_coord(expression=(level, None))
+        self._expr_frame()
+
+    def _expr_frame(self):
+        if not self.panel_open:
+            self._expr_slide = None
+            return
+        if not self.anim:
+            self.render_panel()
+        slide = getattr(self, "_expr_slide", None)
+        if slide and time.monotonic() - slide[2] < self.EXPR_SLIDE_SECONDS:
+            self.root.after(16, self._expr_frame)
+        else:
+            self._expr_slide = None
+            if not self.anim:
+                self.render_panel()
 
     def _mode_position(self):
         if self._mode_slide is None:
@@ -744,6 +783,104 @@ class App:
         win.attributes("-topmost", True)
         win.lift()
 
+    def _coord_brief(self):
+        """Elegir el perfil de pre-instrucciones del pensador, ver sus pautas y crear perfiles propios."""
+        if self.coord_dialog:
+            self.coord_dialog.lift()
+            return
+        if not self.coord_script or self.coord_pending:
+            return
+        state = self.coord_state
+        win = self.coord_dialog = tk.Toplevel(self.root)
+        win.title("Coordinador · Cómo escribe el pensador")
+        win.resizable(False, False)
+        body = ttk.Frame(win, padding=16)
+        body.pack(fill="both", expand=True)
+        body.columnconfigure(1, weight=1)
+        labels = dict(state.brief_profiles)
+        by_label = {label: key for key, label in state.brief_profiles}
+        prof = tk.StringVar(win, value=labels.get(state.brief_profile, state.brief_profile))
+        level = tk.IntVar(win, value=state.expressiveness)
+        ttk.Label(body, text="Perfil").grid(row=0, column=0, sticky="w", pady=4)
+        ttk.Combobox(body, textvariable=prof, values=list(by_label), state="readonly", width=30).grid(
+            row=0, column=1, sticky="ew", padx=(12, 0))
+        ttk.Label(body, text="Expresividad").grid(row=1, column=0, sticky="w", pady=4)
+        lv = ttk.Frame(body)
+        lv.grid(row=1, column=1, sticky="ew", padx=(12, 0))
+        level_name = tk.StringVar(win)
+        ttk.Scale(lv, from_=1, to=5, orient="horizontal", length=220,
+                  command=lambda v: level.set(int(round(float(v))))).pack(side="left")
+        lv.winfo_children()[0].set(state.expressiveness)
+        ttk.Label(lv, textvariable=level_name, width=12).pack(side="left", padx=(8, 0))
+        ttk.Label(body, text="Pautas que va a seguir el pensador:").grid(row=2, column=0, columnspan=2,
+                                                                         sticky="w", pady=(10, 2))
+        preview = tk.Text(body, width=66, height=14, wrap="word", relief="flat", font=("Segoe UI", 9))
+        preview.grid(row=3, column=0, columnspan=2, sticky="ew")
+
+        def update(*_):
+            cfg = {"brief_profile": by_label.get(prof.get(), state.brief_profile), "expressiveness": level.get(),
+                   "profiles": self._custom_profiles()}
+            level_name.set("%d · %s" % (level.get(), coord_expression.LEVELS[level.get()][0]))
+            preview.configure(state="normal")
+            preview.delete("1.0", "end")
+            preview.insert("1.0", coord_expression.guide(cfg))
+            preview.configure(state="disabled")
+
+        prof.trace_add("write", update)
+        level.trace_add("write", update)
+        update()
+        # perfil propio
+        new = ttk.LabelFrame(body, text="Nuevo perfil propio (opcional)", padding=8)
+        new.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(12, 0))
+        new.columnconfigure(1, weight=1)
+        key_var, label_var = tk.StringVar(win), tk.StringVar(win)
+        ttk.Label(new, text="Id (a-z, 0-9)").grid(row=0, column=0, sticky="w")
+        ttk.Entry(new, textvariable=key_var, width=16).grid(row=0, column=1, sticky="w", padx=(8, 0))
+        ttk.Label(new, text="Nombre").grid(row=1, column=0, sticky="w", pady=(4, 0))
+        ttk.Entry(new, textvariable=label_var, width=30).grid(row=1, column=1, sticky="w", padx=(8, 0), pady=(4, 0))
+        ttk.Label(new, text="Instrucciones").grid(row=2, column=0, sticky="nw", pady=(4, 0))
+        instr = tk.Text(new, width=50, height=5, wrap="word", font=("Segoe UI", 9))
+        instr.grid(row=2, column=1, sticky="ew", padx=(8, 0), pady=(4, 0))
+        status = tk.StringVar(win)
+        ttk.Label(body, textvariable=status, wraplength=440).grid(row=5, column=0, columnspan=2, sticky="w")
+
+        def dismiss():
+            self.coord_dialog = None
+            win.destroy()
+
+        def save():
+            text = instr.get("1.0", "end").strip()
+            key = key_var.get().strip().lower()
+            if text or key:
+                if not key or not text:
+                    status.set("Para crear un perfil completá el id y las instrucciones.")
+                    return
+                self._save_coord(new_profile=(key, label_var.get().strip() or key, text))
+                # después de crearlo, elegirlo (se aplica al terminar el guardado anterior)
+                self._after_coord_save = ("expression", (level.get(), key))
+            else:
+                picked = by_label.get(prof.get(), state.brief_profile)
+                if picked != state.brief_profile or level.get() != state.expressiveness:
+                    self._save_coord(expression=(level.get(), picked))
+            dismiss()
+
+        ttk.Button(body, text="Cancelar", command=dismiss).grid(row=6, column=0, sticky="w", pady=(10, 0))
+        ttk.Button(body, text="Guardar", command=save).grid(row=6, column=1, sticky="e", pady=(10, 0))
+        win.protocol("WM_DELETE_WINDOW", dismiss)
+        win.bind("<Escape>", lambda _event: dismiss())
+        win.attributes("-topmost", True)
+        win.lift()
+
+    def _custom_profiles(self):
+        try:
+            import json as _json
+            path = os.path.join(os.path.expanduser(os.environ.get("AGENT_COORD_HOME") or "~/.agent-coordinator"),
+                                "config.json")
+            with open(path, encoding="utf-8-sig") as fh:
+                return (_json.load(fh) or {}).get("profiles") or {}
+        except (OSError, ValueError):
+            return {}
+
     def _coord_settings(self):
         if self.coord_dialog:
             self.coord_dialog.lift()
@@ -861,6 +998,12 @@ class App:
         if button and button.startswith("coord:profile:"):
             agent = button.rsplit(":", 1)[-1]
             return "Configurar modelo y razonamiento · " + coordinator.AGENTS[agent]
+        if button and button.startswith("coord:expr:"):
+            level = int(button.rsplit(":", 1)[1])
+            name, words, rule = coord_expression.LEVELS[level]
+            return "Expresividad %d/5 · %s (~%d palabras por sección). %s" % (level, name, words, rule)
+        if button == "coord:brief":
+            return "Perfil de pre-instrucciones del pensador · " + self.coord_state.brief_label
         if button and button.startswith("coord:"):
             if not self.coord_state.installed:
                 return "Instalá la skill Coordinador para cambiar el modo"
@@ -1009,7 +1152,8 @@ class App:
                 coord_state=self.coord_state if self.coord_side else None,
                 coord_pending=self.coord_pending, coord_button=True, controls=controls,
                 mode_selection=self._mode_position(), pending_mode=self._coord_saving_mode,
-                comm_reveal=self._comm_progress, comm_layout=self._comm_open or self._comm_slide is not None)
+                comm_reveal=self._comm_progress, comm_layout=self._comm_open or self._comm_slide is not None,
+                expr_position=self._expr_position())
         if backdrop is not None:
             img = views.with_backdrop(img, backdrop, self.panel_m, theme['panel_r'] * self.panel_u)
         self._panel_controls = views.PanelControls(img, controls, theme, backdrop)
@@ -1199,6 +1343,12 @@ class App:
             elif btn and btn.startswith("coord:profile:"):
                 _, _, role, agent = btn.split(":")
                 self._coord_profile(role, agent)
+            elif btn and btn.startswith("coord:expr:"):
+                level = int(btn.rsplit(":", 1)[1])
+                if level != round(self._expr_position()):
+                    self._set_expressiveness(level)
+            elif btn == "coord:brief":
+                self._coord_brief()
             elif btn and btn.startswith("coord:"):
                 mode = btn.split(":", 1)[1]
                 if mode != self.coord_state.mode:

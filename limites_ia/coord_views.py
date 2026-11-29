@@ -4,7 +4,7 @@ from functools import lru_cache, partial
 from math import cos, sin, pi
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
-from . import coordinator as coord, ui
+from . import coord_expression, coord_models, coordinator as coord, ui
 
 ACCOUNT_PAD = 5
 
@@ -12,15 +12,45 @@ ACCOUNT_PAD = 5
 def _icon(c, role, x, y, s, color):
     def line(a, b, d, e):
         c.d.line(c.box(x+a*s, y+b*s, x+d*s, y+e*s), fill=color, width=max(1, int(c.s(s*.14))))
-    if role == 'think':
-        for side in (-1, 1):
-            c.circle(x+side*.23*s, y-.15*s, .27*s, fill=color)
-            c.circle(x+side*.23*s, y+.17*s, .24*s, fill=color)
-        line(0, -.42, 0, .42)
-    else:
-        line(-.38, .39, .23, -.22)
-        line(-.15, -.43, .45, .15)
-        line(-.28, -.31, .32, .29)
+    if role == 'think':  # burbuja de pensamiento: dos puntos y un globo (se lee a cualquier tamaño)
+        c.circle(x-.36*s, y+.34*s, .09*s, fill=color)
+        c.circle(x-.13*s, y+.12*s, .15*s, fill=color)
+        c.circle(x+.22*s, y-.20*s, .27*s, outline=color, width=max(.8, s*.12))
+    else:  # ejecuta: rayo
+        pts = [(.10, -.50), (-.28, .06), (-.02, .06), (-.12, .50), (.30, -.10), (.04, -.10)]
+        c.d.polygon([(c.s(x+a*s), c.s(y+b*s)) for a, b in pts], fill=color)
+    _ = line
+
+
+def _brief_chip(c, box, hover, amount, *, u, t, card, label, enabled, muted):
+    from .views import solid
+    grow = (1.0*u if hover else 0) - .6*u*amount   # crece al pasar el mouse, se hunde al presionar
+    x1, y1, x2, y2 = box
+    c.rrect(x1 - grow, y1 - grow*.5, x2 + grow, y2 + grow*.5, 9*u,
+            fill=solid(card, t['pill_hover'] if hover else t['button']))
+    c.text(x1 + 9*u, (y1+y2)/2, label, 9*u, 'semibold', fill=t['text'] if enabled else muted)
+    _chevron(c, x2 - 9*u, (y1+y2)/2 + (1.2*u if hover else 0), 3*u, muted)
+
+
+def _expr_dot(c, box, hover, amount, *, u, t, card, color, on, cx, cy, enabled, knob):
+    """Punto del selector: crece al pasar el mouse. El del nivel elegido lo tapa la perilla."""
+    from .views import solid
+    if knob:
+        return
+    # El sistema de controles dibuja cada uno en su propio lienzo: usar el centro del recuadro (relativo).
+    cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+    r = (3.2 + (1.6 if hover else 0) - .8*amount)*u
+    fill = (color if on else solid(card, t['sub'])) if enabled else color
+    c.circle(cx, cy, r, fill=fill)
+    if on:  # sobre la parte llena: centro hueco para que se vea la posición
+        c.circle(cx, cy, r*.42, fill=card)
+
+
+def _chevron(c, x, y, s, color):
+    """Flechita '▾' dibujada (la fuente no trae el carácter y salía un cuadradito)."""
+    w = max(1, round(c.s(s*.42)))
+    c.d.line([c.s(x-s), c.s(y-s*.45), c.s(x), c.s(y+s*.5), c.s(x+s), c.s(y-s*.45)], fill=color, width=w,
+             joint='curve')
 
 
 def _provider(c, agent, x, y, size, theme, color, base):
@@ -162,7 +192,11 @@ def attach_pill(base, t, u, state, layout, phase=None):
         glow = _glow_mask(c.img.size, center, extent*.50, glow_alpha, extent*.24)
         c.img.alpha_composite(_color_layer(ImageChops.multiply(glow, surface), color))
     c.img.alpha_composite(_color_layer(back, secondary))
-    c.img.paste((0, 0, 0, 0) if transparent else bg, (0, 0, *c.img.size), cut)
+    # El margen alrededor del logo delantero sólo recorta el logo de atrás (arriba, con `cut`).
+    # Transparente: el brillo de atrás sigue visible en ese margen (antes se borraba y "cortaba" el brillo).
+    # Opaco: no hay nada detrás que preservar; se rellena con el fondo para separar los logos.
+    if not transparent:
+        c.img.paste(bg, (0, 0, *c.img.size), cut)
     c.img.alpha_composite(_color_layer(front, primary))
     c.d = ImageDraw.Draw(c.img, 'RGBA')
     rx, ry = cx+size*.64, cy-size*.51
@@ -175,7 +209,8 @@ def attach_pill(base, t, u, state, layout, phase=None):
     # Mantener la franja libre aun ante el supermuestreo y el brillo en movimiento.
     gap = ImageChops.subtract(cut, front).resize(side.size, Image.Resampling.BOX)
     clear = gap.point(lambda a: 255 if a >= 192 else 0)
-    side.paste((0, 0, 0, 0) if transparent else bg, (0, 0, w, h), clear)
+    if not transparent:
+        side.paste(bg, (0, 0, w, h), clear)
     activity = None
     if state.active:
         clip = ImageChops.multiply(ImageChops.invert(gap), ImageChops.invert(clear))
@@ -228,7 +263,7 @@ MODE_HELP = {
 def communication_layout(state, expanded, stats=None):
     if stats is None:
         stats = coord.communication(state)
-    header = max(333, 324+max(0, min(len(state.tasks), 3)-1)*35)
+    header = max(333+52+18, 324+52+18+max(0, min(len(state.tasks), 3)-1)*35)
     body_height = 70+25*len(stats[2]) if stats[2] else 53
     height = header+38+(6+body_height if expanded else 0)
     return header, body_height, height
@@ -333,7 +368,7 @@ def _comm_body(c, box, _hover, _amount, *, u, t, stats, initial, reveal=None):
 
 
 def sidebar(c, t, u, x, y, h, state, hover, press, amount, hits, pending, controls=None,
-            selection=None, pending_mode=None, comm_reveal=0, comm_layout=False):
+            selection=None, pending_mode=None, comm_reveal=0, comm_layout=False, expr_position=None):
     from .views import solid
     x1, x2 = x+16*u, x+(SIDE_WIDTH-16)*u
     bg = t['panel_bg']
@@ -348,26 +383,79 @@ def sidebar(c, t, u, x, y, h, state, hover, press, amount, hits, pending, contro
     c.text(x2, y+22*u, availability, 10*u, 'semibold',
            fill=state_colors(state, t['light'])[0], anchor='rm')
     card = solid(bg, t['card'])
-    c.rrect(x1, y+42*u, x2, y+120*u, 8*u, fill=card)
+    c.rrect(x1, y+42*u, x2, y+(120+52+18)*u, 8*u, fill=card)
     think, execute = state.pair
     left, right = x1+11*u, x2-11*u
     _flow(c, left, y+63*u, right-left, 34*u, state, t)
     c.text(left, y+89*u, coord.AGENTS[think], 10*u, 'semibold')
     c.text(right, y+89*u, coord.AGENTS[execute], 10*u, 'semibold', anchor='rm')
     picker = state.installed and not state.error
-    c.text(left, y+105*u, 'Piensa ▾' if picker else 'Piensa', 9*u, fill=muted)
-    c.text(right, y+105*u, 'Ejecuta ▾' if picker else 'Ejecuta', 9*u, fill=muted, anchor='rm')
+    # debajo de cada nombre: modelo y nivel de razonamiento (lo elegido o el predeterminado del agente)
+    half = (right-left)/2 - 10*u
+    for agent, xx, anchor in ((think, left, 'lm'), (execute, right, 'rm')):
+        prof, _default = state.effective_profile(agent)
+        label = c.fit(coord_models.describe(prof), 9*u, 'regular', half - (12*u if picker else 0))
+        if anchor == 'lm':
+            c.text(xx, y+105*u, label, 9*u, fill=muted)
+            if picker:
+                _chevron(c, xx + c.textlen(label, 9*u) + 6*u, y+105*u, 3.2*u, muted)
+        else:
+            if picker:
+                _chevron(c, xx - 3*u, y+105*u, 3.2*u, muted)
+            c.text(xx - (11*u if picker else 0), y+105*u, label, 9*u, fill=muted, anchor='rm')
     if picker and not pending:
         draw = partial(_profile_target, u=u, t=t)
         for role, agent, outer, inner in (('think', think, x1+4*u, x1+99*u),
                                           ('execute', execute, x2-99*u, x2-4*u)):
             key = f'coord:profile:{role}:{agent}'
-            box = (outer, y+46*u, inner, y+116*u)
+            box = (outer, y+46*u, inner, y+114*u)
             hits[key] = box
             if controls is None:
                 draw(c, box, key == hover, amount if key == press else 0)
             else:
                 controls[key] = (box, draw)
+    # expresividad del pensador (1..5) y perfil de pre-instrucciones
+    c.d.line(c.box(left, y+118*u, right, y+118*u), fill=solid(card, t['track']), width=max(1, round(c.SS*u*.8)))
+    pos = float(expr_position) if expr_position is not None else float(state.expressiveness)
+    level = min(5, max(1, int(round(pos))))
+    level_name = coord_expression.LEVELS[level][0]
+    c.text(left, y+132*u, 'Expresividad', 9*u, fill=muted)
+    c.text(left + c.textlen('Expresividad ', 9*u), y+132*u, level_name, 9*u, 'semibold',
+           fill=accent if picker else muted)
+    chip_label = c.fit(state.brief_label, 9*u, 'semibold', 84*u)
+    cw = c.textlen(chip_label, 9*u, 'semibold') + 26*u
+    chip = (right - cw, y+123*u, right, y+141*u)
+    draw_chip = partial(_brief_chip, u=u, t=t, card=card, label=chip_label, enabled=picker, muted=muted)
+    if controls is None or not picker or pending:
+        draw_chip(c, chip, hover == 'coord:brief', amount if press == 'coord:brief' else 0)
+    else:
+        controls['coord:brief'] = (chip, draw_chip)
+    if picker and not pending:
+        hits['coord:brief'] = chip
+    # selector de 5 pasos
+    sy = y+156*u
+    color = accent if picker else muted
+    c.rrect(left, sy - 2*u, right, sy + 2*u, 2*u, fill=solid(card, t['track']))
+    step = (right-left)/4
+    knob = left + step*(pos-1)
+    c.rrect(left, sy - 2*u, knob, sy + 2*u, 2*u, fill=color)
+    for i in range(1, 6):
+        cx = left + step*(i-1)
+        key = 'coord:expr:%d' % i
+        cell = (cx - step/2, sy - 10*u, cx + step/2, sy + 10*u)
+        draw_dot = partial(_expr_dot, u=u, t=t, card=card, color=color, on=cx <= knob + 1, cx=cx, cy=sy,
+                           enabled=picker, knob=abs(cx-knob) < step*.5)
+        if controls is None or not picker or pending:
+            draw_dot(c, cell, hover == key, 0)
+        else:
+            controls[key] = (cell, draw_dot)
+        if picker and not pending:
+            hits[key] = cell
+    c.circle(knob, sy, 6*u, fill=color)          # perilla (se desliza durante la animación)
+    c.circle(knob, sy, 2.4*u, fill=card)
+    # descripción del nivel, debajo de la barra
+    detail = coord_expression.LEVEL_DETAIL[level]
+    c.text(left, y+176*u, c.fit(detail, 8.6*u, 'regular', right-left), 8.6*u, fill=muted)
 
     def button(key, label, bx, by, width):
         box = bx, by, bx+width, by+26*u
@@ -381,7 +469,7 @@ def sidebar(c, t, u, x, y, h, state, hover, press, amount, hits, pending, contro
             hits[key] = box
 
     enabled = state.installed and not pending
-    track = (x1, y+132*u, x2, y+165*u)
+    track = (x1, y+202*u, x2, y+235*u)
     width = (x2-x1-6*u)/len(MODE_ORDER)
     for i, mode in enumerate(MODE_ORDER):
         item = 'coord:'+mode
@@ -407,19 +495,19 @@ def sidebar(c, t, u, x, y, h, state, hover, press, amount, hits, pending, contro
         prefix = coord.MODES[state.mode]
         description = MODE_HELP[state.mode]
     mode_color = _mode_color(pending_mode or state.mode, t['light']) if state.installed and not state.error else muted
-    c.text(x1, y+183*u, prefix, 10.5*u, 'semibold', fill=mode_color)
+    c.text(x1, y+253*u, prefix, 10.5*u, 'semibold', fill=mode_color)
     for i, line in enumerate(description):
-        c.text(x1, y+(199+i*13)*u, c.fit(line, 10*u, 'regular', x2-x1), 10*u, fill=muted)
-    button('coord:settings', 'Roles y carpetas…', x1, y+230*u, x2-x1)
+        c.text(x1, y+(269+i*13)*u, c.fit(line, 10*u, 'regular', x2-x1), 10*u, fill=muted)
+    button('coord:settings', 'Roles y carpetas…', x1, y+300*u, x2-x1)
     active_tasks = sum(task.status == 'running' for task in state.tasks)
     activity = f'Tareas · {active_tasks} en curso' if active_tasks else 'Tareas recientes'
-    c.text(x1, y+271*u, activity, 11*u, 'semibold', fill=accent if state.active else t['text'])
+    c.text(x1, y+341*u, activity, 11*u, 'semibold', fill=accent if state.active else t['text'])
     if not state.tasks:
-        c.text(x1, y+294*u, 'No hay corridas en curso.', 10*u, fill=muted)
+        c.text(x1, y+364*u, 'No hay corridas en curso.', 10*u, fill=muted)
         if not state.folders:
-            c.text(x1, y+310*u, 'Agregá carpetas para ver su historial.', 9.5*u, fill=muted)
+            c.text(x1, y+380*u, 'Agregá carpetas para ver su historial.', 9.5*u, fill=muted)
     for i, task in enumerate(state.tasks[:3]):
-        row = y+(292+i*35)*u
+        row = y+(362+i*35)*u
         key = 'coord:task:'+task.id
         box = x1, row-10*u, x2, row+23*u
         draw = partial(_task_row, u=u, t=t, accent=accent, task=task)

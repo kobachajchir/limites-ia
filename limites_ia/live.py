@@ -404,8 +404,8 @@ def codex_workspaces_rows(account, now=None):
         rl = (res.get("rateLimitsByLimitId") or {}).get("codex") or res.get("rateLimits") or {}
         plan = rl.get("planType") or (acc or {}).get("planType")
         key = res.get("accountId") or "%s:%s" % (plan, (acc or {}).get("workspaceName"))
-        st[key] = {"plan": plan, "ws": (acc or {}).get("workspaceName"), "ts": now, "win": _norm_rl(rl),
-                   "home": home, "live": True}
+        st[key] = {"plan": plan, "live_plan": plan, "ws": (acc or {}).get("workspaceName"), "ts": now,
+                   "win": _norm_rl(rl), "home": home, "live": True}
         active.add(key)
         banked[key] = _banked_resets(res)
     # Sembrar con las sesiones guardadas (registran el id de cuenta de cada sesión)
@@ -416,10 +416,27 @@ def codex_workspaces_rows(account, now=None):
             for ts, acc_id, rl in core._scan_codex_file(f):
                 if not acc_id or rl.get("limit_id") not in (None, "codex"):
                     continue
-                cur = st.get(acc_id)
-                if cur is None or ts > cur.get("ts", 0):
-                    st[acc_id] = {"plan": rl.get("plan_type") or (cur or {}).get("plan"),
-                                  "ws": (cur or {}).get("ws"), "ts": ts, "win": _norm_rl(rl), "live": False}
+                # Una sesión creada con una cuenta puede seguir en OTRO workspace si la app cambió de
+                # workspace en el medio: el plan de los límites es el real. Se asignan a la cuenta que se
+                # vio EN VIVO con ese plan, no a la que creó la sesión (si no, aparece "team" dos veces).
+                plan = rl.get("plan_type")
+                key = acc_id
+                own = st.get(acc_id, {}).get("live_plan")
+                if plan and own != plan:
+                    owner = next((k for k, v in st.items() if v.get("live_plan") == plan), None)
+                    if owner is not None:
+                        key = owner
+                    elif own:
+                        continue  # plan que no corresponde a ninguna cuenta conocida: no inventar filas
+                cur = st.get(key)
+                # Reparación: una cuenta sin plan confirmado en vivo que dice tener el plan que OTRA cuenta
+                # tiene confirmado quedó contaminada por una versión anterior: se reemplaza aunque sea más nueva.
+                tainted = bool(cur) and not cur.get("live_plan") and cur.get("plan") != plan and any(
+                    v.get("live_plan") == cur.get("plan") for k2, v in st.items() if k2 != key)
+                if cur is None or tainted or ts > cur.get("ts", 0):
+                    live_plan = (cur or {}).get("live_plan")
+                    st[key] = {"plan": live_plan or plan or (cur or {}).get("plan"), "live_plan": live_plan,
+                               "ws": (cur or {}).get("ws"), "ts": ts, "win": _norm_rl(rl), "live": False}
     except Exception:
         pass
     _save_state("codex_ws", st)

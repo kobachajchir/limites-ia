@@ -4,7 +4,7 @@ Widget para **Windows 11** que reúne el margen de uso de varias cuentas de IA e
 
 ![Panel con datos de demostración](docs/panel-demo.png)
 
-**Versión 3.3.9.** Proyecto independiente, sin afiliación con OpenAI, Anthropic o Google.
+**Versión 3.4.0.** Proyecto independiente, sin afiliación con OpenAI, Anthropic o Google.
 
 ## Qué muestra
 
@@ -39,6 +39,18 @@ Instalación por usuario, con acceso directo en Inicio:
 .\instalar.ps1 -Conectar -Inicio
 ```
 
+**Instalación portable (recomendada si usás apps de la Tienda como Claude o Codex).** Cloná o copiá la
+carpeta fuera de `AppData`, por ejemplo `D:\Coordinador y Limites AI`, creá una subcarpeta `datos` y ejecutá:
+
+```powershell
+.\crear-accesos.ps1            # menú Inicio + abrir al iniciar Windows
+py -3.13 .\conectar.py         # MCP en Claude Code, Codex y Antigravity + barra de estado de Claude
+```
+
+Si existe `datos` junto al programa, la configuración, el estado y la calibración se guardan ahí y no en
+`%APPDATA%`. También podés elegir otra carpeta con la variable `LIMITES_IA_DATA`. Así el widget, el
+arranque de Windows y los agentes leen siempre los mismos archivos, estén o no dentro de una app empaquetada.
+
 El instalador copia el código a `%LOCALAPPDATA%\LimitesIA`. No requiere administrador. Desde aplicaciones empaquetadas, Windows puede redirigir esa ruta a `Packages\<aplicación>\LocalCache\Local\LimitesIA`; elegí una única instalación y no borres tu configuración. El lanzador reconoce ese caso y reutiliza la configuración existente de `LocalCache\Roaming`, conservando la ruta normal de las dependencias de Python.
 
 ## Uso y personalización
@@ -64,6 +76,31 @@ La sección junto a los anillos muestra dos logos del mismo tamaño visible. El 
 Hacé clic en los logos superpuestos o en la flecha del encabezado para abrir el panel lateral. En **Roles y carpetas…**, elegí los valores predeterminados de quién piensa y quién ejecuta. Las corridas en vivo llegan solas desde la skill. Para recuperar corridas anteriores, agregá la raíz de cada proyecto que contiene `.coord`. El plan y la orden de la skill siguen eligiendo el directorio de trabajo.
 
 Hacé clic en **Piensa** o **Ejecuta** para elegir el modelo y el nivel de razonamiento del agente que aparece en ese rol. **Predeterminado del agente** conserva las preferencias normales de su CLI. Codex usa el catálogo de modelos que guarda su cliente para la cuenta activa. Claude Code admite sus alias y también permite escribir un ID. Para el traspaso manual a Antigravity, elegí las preferencias guardadas en el selector del IDE antes de enviar el encargo. Gemini CLI permite elegir el modelo y su nivel se configura en ese cliente.
+
+Debajo de cada agente se ven su **modelo y nivel de razonamiento**, los elegidos en el Coordinador o los predeterminados de su CLI.
+
+### Expresividad y perfiles del pensador
+
+El selector de **Expresividad** de la tarjeta define cuánto detalla el pensador al escribirle al ejecutor:
+
+| Nivel | Extensión por sección | Qué incluye |
+|---|---|---|
+| 1 · Mínima | ≈90 palabras | Objetivo y aceptación; el ejecutor decide el cómo |
+| 2 · Concisa | ≈160 | Objetivo, rutas clave y aceptación |
+| 3 · Normal | ≈260 | Contexto, restricciones y aceptación |
+| 4 · Detallada | ≈480 | Suma el porqué de las decisiones, casos borde y qué no hacer |
+| 5 · Exhaustiva | ≈850 | Todo explícito: pasos, ejemplos y criterios medibles |
+
+El chip de **perfil** elige pre-instrucciones según el tipo de tarea: General, **UI / diseño**, Backend, Datos, Documentación o Corrección de bug. El diálogo muestra la vista previa de las pautas y permite crear perfiles propios. Con **UI / diseño**, el pensador describe cada elemento del layout:
+
+- la jerarquía, con un esquema ASCII;
+- textos, tamaños, espaciados, tipografía y colores;
+- estados, animaciones y accesibilidad;
+- criterios de aceptación visuales.
+
+El pensador lee las pautas **una sola vez por chat** con `coord guide`, que devuelve una versión, y las toma como reglas fijas hasta que las cambies. Para delegar, envía `coord delegate … --pautas <versión>`. Si cambiaste el perfil o el nivel desde el widget, `delegate` **no envía la tarea** y le devuelve las pautas nuevas. Así la verificación ocurre en cada encargo, desde cualquier IDE. `coord guide --check <versión>` comprueba la versión en una línea, sin repetir las pautas.
+
+Desde la terminal: `coord config --perfil ui --expresividad 4`, `coord perfil list | show | add | remove`.
 
 **Comunicación entre IAs**, debajo de las corridas, cuenta los mensajes registrados y muestra el porcentaje de palabras enviadas por cada agente. Los tokens informados son los totales de corrida e incluyen contexto y trabajo. El panel no calcula tokens exclusivos de comunicación ni costos de facturación. La lista abarca las corridas observadas durante la sesión y hasta 24 corridas recientes por carpeta seleccionada.
 

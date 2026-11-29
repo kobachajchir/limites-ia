@@ -421,7 +421,7 @@ def with_backdrop(image, backdrop, margin, radius):
 
 def panel(rows, t, u, now, last_refresh, hover_btn=None, press_btn=None, press_amount=0.0, motion=True,
           *, coord_state=None, coord_pending=False, coord_button=False, controls=None,
-          mode_selection=None, pending_mode=None, comm_reveal=0, comm_layout=False):
+          mode_selection=None, pending_mode=None, comm_reveal=0, comm_layout=False, expr_position=None):
     side = coord_views.SIDE_WIDTH * u if coord_state is not None else 0
     w, h, W_, H_, m = panel_geometry(len(rows), u, coord_state, comm_layout)
     p = 16 * u
@@ -469,7 +469,8 @@ def panel(rows, t, u, now, last_refresh, hover_btn=None, press_btn=None, press_a
            9.5 * u, fill=t["faint"], anchor="mm")
     if coord_state is not None:
         coord_views.sidebar(c, t, u, m, m, H_, coord_state, hover_btn, press_btn, press_amount,
-                            hits, coord_pending, controls, mode_selection, pending_mode, comm_reveal, comm_layout)
+                            hits, coord_pending, controls, mode_selection, pending_mode, comm_reveal, comm_layout,
+                            expr_position=expr_position)
     return c.img, hits, m
 
 
