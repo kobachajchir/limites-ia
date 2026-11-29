@@ -4,7 +4,7 @@ Widget para **Windows 11** que reúne el margen de uso de varias cuentas de IA e
 
 ![Panel con datos de demostración](docs/panel-demo.png)
 
-**Versión 3.4.0.** Proyecto independiente, sin afiliación con OpenAI, Anthropic o Google.
+**Versión 3.5.0.** Proyecto independiente, sin afiliación con OpenAI, Anthropic o Google.
 
 ## Qué muestra
 
@@ -91,16 +91,16 @@ El selector de **Expresividad** de la tarjeta define cuánto detalla el pensador
 | 4 · Detallada | ≈480 | Suma el porqué de las decisiones, casos borde y qué no hacer |
 | 5 · Exhaustiva | ≈850 | Todo explícito: pasos, ejemplos y criterios medibles |
 
-El chip de **perfil** elige pre-instrucciones según el tipo de tarea: General, **UI / diseño**, Backend, Datos, Documentación o Corrección de bug. El diálogo muestra la vista previa de las pautas y permite crear perfiles propios. Con **UI / diseño**, el pensador describe cada elemento del layout:
+El chip de **perfil** elige pre-instrucciones según el tipo de tarea. **Automático** es el predeterminado: el sistema lee el pedido y elige entre General, **UI / diseño**, Backend, Datos, Documentación o Corrección de bug. Por ejemplo, *botón* o *pantalla* llevan a UI, y *error* o *no funciona* a Corrección de bug; si hay pistas de ambos tipos, gana el bug. Si fijás un perfil y la tarea parece de otro tipo, te lo **sugiere** sin frenar el envío. En el diálogo, **Probá con un pedido** muestra qué perfil elegiría. Los perfiles propios pueden declarar `keywords` para que el automático los elija. El diálogo muestra la vista previa de las pautas y permite crear perfiles propios. Con **UI / diseño**, el pensador describe cada elemento del layout:
 
 - la jerarquía, con un esquema ASCII;
 - textos, tamaños, espaciados, tipografía y colores;
 - estados, animaciones y accesibilidad;
 - criterios de aceptación visuales.
 
-El pensador lee las pautas **una sola vez por chat** con `coord guide`, que devuelve una versión, y las toma como reglas fijas hasta que las cambies. Para delegar, envía `coord delegate … --pautas <versión>`. Si cambiaste el perfil o el nivel desde el widget, `delegate` **no envía la tarea** y le devuelve las pautas nuevas. Así la verificación ocurre en cada encargo, desde cualquier IDE. `coord guide --check <versión>` comprueba la versión en una línea, sin repetir las pautas.
+El pensador lee las pautas **una sola vez por chat** con `coord guide --tarea "<pedido>"`, y las vuelve a pedir sólo si llega una tarea de otro tipo, que devuelve una versión, y las toma como reglas fijas hasta que las cambies. Para delegar, envía `coord delegate … --pautas <versión>`. Si cambiaste el perfil o el nivel desde el widget, `delegate` **no envía la tarea** y le devuelve las pautas nuevas. Así la verificación ocurre en cada encargo, desde cualquier IDE. `coord guide --check <versión>` comprueba la versión en una línea, sin repetir las pautas.
 
-Desde la terminal: `coord config --perfil ui --expresividad 4`, `coord perfil list | show | add | remove`.
+Desde la terminal: `coord sugerir "<pedido>"`, `coord guide --tarea "<pedido>"`, `coord config --perfil auto|ui|… --expresividad 4`, `coord perfil list | show | add | remove`.
 
 **Comunicación entre IAs**, debajo de las corridas, cuenta los mensajes registrados y muestra el porcentaje de palabras enviadas por cada agente. Los tokens informados son los totales de corrida e incluyen contexto y trabajo. El panel no calcula tokens exclusivos de comunicación ni costos de facturación. La lista abarca las corridas observadas durante la sesión y hasta 24 corridas recientes por carpeta seleccionada.
 

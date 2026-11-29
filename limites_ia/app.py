@@ -812,26 +812,38 @@ class App:
                   command=lambda v: level.set(int(round(float(v))))).pack(side="left")
         lv.winfo_children()[0].set(state.expressiveness)
         ttk.Label(lv, textvariable=level_name, width=12).pack(side="left", padx=(8, 0))
-        ttk.Label(body, text="Pautas que va a seguir el pensador:").grid(row=2, column=0, columnspan=2,
-                                                                         sticky="w", pady=(10, 2))
+        task = tk.StringVar(win)
+        ttk.Label(body, text="Probá con un pedido").grid(row=2, column=0, sticky="w", pady=(10, 2))
+        ttk.Entry(body, textvariable=task, width=44).grid(row=2, column=1, sticky="ew", padx=(12, 0), pady=(10, 2))
+        suggestion = tk.StringVar(win)
+        ttk.Label(body, textvariable=suggestion, foreground="#2b7de9").grid(row=3, column=0, columnspan=2,
+                                                                          sticky="w")
         preview = tk.Text(body, width=66, height=14, wrap="word", relief="flat", font=("Segoe UI", 9))
-        preview.grid(row=3, column=0, columnspan=2, sticky="ew")
+        preview.grid(row=9, column=0, columnspan=2, sticky="ew", pady=(6, 0))
 
         def update(*_):
             cfg = {"brief_profile": by_label.get(prof.get(), state.brief_profile), "expressiveness": level.get(),
                    "profiles": self._custom_profiles()}
             level_name.set("%d · %s" % (level.get(), coord_expression.LEVELS[level.get()][0]))
+            text = task.get().strip()
+            if text:
+                key, label, hits = coord_expression.suggest(text, cfg)
+                why = ("por: " + ", ".join(hits)) if hits else "sin pistas claras"
+                suggestion.set("Perfil sugerido para ese pedido: %s (%s)" % (label, why))
+            else:
+                suggestion.set("Escribí un pedido para ver qué perfil sugiere el sistema.")
             preview.configure(state="normal")
             preview.delete("1.0", "end")
-            preview.insert("1.0", coord_expression.guide(cfg))
+            preview.insert("1.0", coord_expression.guide(cfg, task=text or None))
             preview.configure(state="disabled")
 
         prof.trace_add("write", update)
         level.trace_add("write", update)
+        task.trace_add("write", update)
         update()
         # perfil propio
         new = ttk.LabelFrame(body, text="Nuevo perfil propio (opcional)", padding=8)
-        new.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(12, 0))
+        new.grid(row=10, column=0, columnspan=2, sticky="ew", pady=(12, 0))
         new.columnconfigure(1, weight=1)
         key_var, label_var = tk.StringVar(win), tk.StringVar(win)
         ttk.Label(new, text="Id (a-z, 0-9)").grid(row=0, column=0, sticky="w")
@@ -842,7 +854,7 @@ class App:
         instr = tk.Text(new, width=50, height=5, wrap="word", font=("Segoe UI", 9))
         instr.grid(row=2, column=1, sticky="ew", padx=(8, 0), pady=(4, 0))
         status = tk.StringVar(win)
-        ttk.Label(body, textvariable=status, wraplength=440).grid(row=5, column=0, columnspan=2, sticky="w")
+        ttk.Label(body, textvariable=status, wraplength=440).grid(row=11, column=0, columnspan=2, sticky="w")
 
         def dismiss():
             self.coord_dialog = None
@@ -864,8 +876,8 @@ class App:
                     self._save_coord(expression=(level.get(), picked))
             dismiss()
 
-        ttk.Button(body, text="Cancelar", command=dismiss).grid(row=6, column=0, sticky="w", pady=(10, 0))
-        ttk.Button(body, text="Guardar", command=save).grid(row=6, column=1, sticky="e", pady=(10, 0))
+        ttk.Button(body, text="Cancelar", command=dismiss).grid(row=12, column=0, sticky="w", pady=(10, 0))
+        ttk.Button(body, text="Guardar", command=save).grid(row=12, column=1, sticky="e", pady=(10, 0))
         win.protocol("WM_DELETE_WINDOW", dismiss)
         win.bind("<Escape>", lambda _event: dismiss())
         win.attributes("-topmost", True)

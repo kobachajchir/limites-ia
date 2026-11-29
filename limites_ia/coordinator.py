@@ -365,7 +365,7 @@ def read_state(script, folders, config_path=None, process_alive=_process_alive):
                  len(folders), tuple(ordered[:3]), sum(run.status == 'running' for run in ordered),
                  config_error, frozenset(run.id for run in ordered if run.status == 'running'), tuple(ordered), profiles,
                  coord_expression.level_of(config), coord_expression.profile_of(config),
-                 tuple((key, label) for key, (label, _) in coord_expression.all_profiles(config).items()))
+                 tuple(coord_expression.choices(config)))
 
 
 def change(script, mode=None, roles=None, profile=None, expression=None, new_profile=None):

@@ -1,5 +1,12 @@
 # Historial de cambios
 
+## [3.5.0] - 2026-11-28
+
+- Perfil **Automático** (predeterminado): el sistema sugiere el perfil según la tarea (UI, bug, backend, datos, documentación o general) y explica qué palabras lo delataron. Los perfiles propios pueden declarar `keywords`.
+- `coord sugerir "<pedido>"` y `coord guide --tarea "<pedido>"`. Con perfil fijo, si la tarea parece de otro tipo, se sugiere el perfil adecuado.
+- `coord delegate` acepta las pautas de cualquier perfil del nivel vigente en modo automático. Si el brief parece de otro tipo que el perfil usado, lo sugiere sin frenar el envío.
+- El diálogo del perfil suma **Probá con un pedido**, con la sugerencia y la vista previa de las pautas en vivo.
+
 ## [3.4.0] - 2026-11-28
 
 - **Expresividad del pensador**: selector de 5 niveles en la tarjeta del Coordinador, con perilla animada, descripción del nivel y explicación completa en el tooltip.

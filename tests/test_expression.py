@@ -8,6 +8,41 @@ from unittest.mock import patch
 from limites_ia import coord_expression as expr, coordinator
 
 
+class SuggestionTests(unittest.TestCase):
+    def test_suggests_profile_from_the_task(self):
+        cases = {
+            "Hacé la pantalla de login con un formulario y un botón": "ui",
+            "Agregá un endpoint REST que lea la base de datos": "backend",
+            "Importá el CSV y exportá un Excel con estadísticas": "datos",
+            "Actualizá el README y el CHANGELOG": "docs",
+            "Hay un error: la app hace crash al abrir": "fix",
+            "Mové el programa a otra carpeta": "general",
+        }
+        for text, expected in cases.items():
+            self.assertEqual(expr.suggest(text)[0], expected, text)
+
+    def test_bug_wins_ties_and_accents_do_not_matter(self):
+        self.assertEqual(expr.suggest("corregí el botón")[0], "fix")
+        self.assertEqual(expr.suggest("DISEÑO de la PANTALLA")[0], "ui")
+
+    def test_custom_profile_keywords(self):
+        cfg = {"profiles": {"cad": {"label": "CAD", "instructions": "Cotas en mm.", "keywords": ["inventor", "pieza*"]}}}
+        self.assertEqual(expr.suggest("modelá la pieza en Inventor", cfg)[0], "cad")
+
+    def test_auto_is_default_and_accepts_any_profile_version(self):
+        cfg = {"expressiveness": 4}
+        self.assertEqual(expr.profile_of(cfg), expr.AUTO)
+        pid, why = expr.effective(cfg, task="rediseñá el panel con animaciones")
+        self.assertEqual(pid, "ui")
+        self.assertIn("panel", why)
+        valid = expr.valid_versions(cfg)
+        self.assertEqual(valid[expr.version(cfg, "ui")], "ui")
+        fixed = dict(cfg, brief_profile="docs")
+        self.assertEqual(set(expr.valid_versions(fixed).values()), {"docs"})
+        self.assertEqual(expr.effective(fixed, task="rediseñá el panel")[0], "docs")  # fijo manda; se sugiere aparte
+        self.assertEqual(expr.choices(cfg)[0], (expr.AUTO, expr.AUTO_LABEL))
+
+
 class ExpressionTests(unittest.TestCase):
     def test_level_changes_budget_and_rule(self):
         low, high = expr.guide({"expressiveness": 1}), expr.guide({"expressiveness": 5})

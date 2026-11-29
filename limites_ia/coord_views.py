@@ -422,7 +422,8 @@ def sidebar(c, t, u, x, y, h, state, hover, press, amount, hits, pending, contro
     c.text(left, y+132*u, 'Expresividad', 9*u, fill=muted)
     c.text(left + c.textlen('Expresividad ', 9*u), y+132*u, level_name, 9*u, 'semibold',
            fill=accent if picker else muted)
-    chip_label = c.fit(state.brief_label, 9*u, 'semibold', 84*u)
+    chip_label = c.fit('Automático' if state.brief_profile == coord_expression.AUTO else state.brief_label,
+                       9*u, 'semibold', 84*u)
     cw = c.textlen(chip_label, 9*u, 'semibold') + 26*u
     chip = (right - cw, y+123*u, right, y+141*u)
     draw_chip = partial(_brief_chip, u=u, t=t, card=card, label=chip_label, enabled=picker, muted=muted)
