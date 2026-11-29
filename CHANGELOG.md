@@ -1,5 +1,9 @@
 # Historial de cambios
 
+## [3.6.1] - 2026-11-28
+
+- La skill **Coordinador** viene incluida en `skill/coordinador`, con `config/agent.json` genérico y los módulos `limites_ia_*.py` al día. El README explica cómo instalarla en Claude Code, Codex y Antigravity.
+
 ## [3.6.0] - 2026-11-28
 
 - **Consumo por tarea** en la ficha de detalle (clic en una tarea de Coordinador): columna *Consumo 5 h · sem* por corrida y total aproximado del pensador y del ejecutor. Corridas seguidas sobre la misma cuenta no se cuentan dos veces.

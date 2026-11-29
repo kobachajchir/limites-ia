@@ -4,7 +4,7 @@ Widget para **Windows 11** que reúne el margen de uso de varias cuentas de IA e
 
 ![Panel con datos de demostración](docs/panel-demo.png)
 
-**Versión 3.6.0.** Proyecto independiente, sin afiliación con OpenAI, Anthropic o Google.
+**Versión 3.6.1.** Proyecto independiente, sin afiliación con OpenAI, Anthropic o Google.
 
 ## Qué muestra
 
@@ -135,6 +135,18 @@ El selector muestra debajo la explicación del modo elegido y las corridas. Los 
 La integración admite los agentes registrados en la skill actual, **Claude Code, Codex, Antigravity y Gemini CLI**. Para usar ChatGPT web como pensador, prepará el plan allí y pasalo al agente que va a ejecutarlo. El widget podrá observar esa ejecución si se inicia con la skill en una carpeta configurada. El navegador no expone una corrida de planificación a la skill. Cambiar roles no cambia la cuenta, el plan ni el workspace autenticado en cada agente.
 
 Límites IA busca la skill instalada en las carpetas de usuario de los agentes. Si la guardaste en otra ubicación, podés indicar el script con `LIMITES_IA_COORD_SCRIPT`. Para observar actividad el widget lee la configuración global, el estado local de los procesos y archivos de metadatos de las carpetas seleccionadas. Los botones abren o copian el acceso a sesiones existentes.
+
+### Instalar la skill Coordinador
+
+El repositorio incluye la skill en [`skill/coordinador`](skill/coordinador): `SKILL.md`, el CLI `scripts/coord.py`, los módulos `limites_ia_*.py` y el registro de agentes `config/agents.json`. Copiala a la carpeta de skills de cada agente que vaya a usarla:
+
+```powershell
+Copy-Item -Recurse .\skill\coordinador "$HOME\.claude\skills\coordinador"           # Claude Code
+Copy-Item -Recurse .\skill\coordinador "$HOME\.codex\skills\coordinador"            # Codex
+Copy-Item -Recurse .\skill\coordinador "$HOME\.gemini\config\skills\coordinador"    # Antigravity
+```
+
+En cada copia, editá `config\agent.json`: `host_agent` es el agente dueño de esa carpeta (`claude`, `codex`, `antigravity` o `gemini-cli`) y `python` es la ruta de tu Python 3.13. La configuración de roles, modo y perfiles es global y vive en `~/.agent-coordinator/config.json`. Después corré `py -3.13 .\conectar_coordinador.py`, que actualiza los módulos de cada copia desde `limites_ia/coord_*.py` y conecta los avisos al widget. Comprobá la instalación con `python scripts\coord.py doctor`.
 
 ## Resets otorgados por Codex
 

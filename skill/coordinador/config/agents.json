@@ -1,0 +1,65 @@
+{
+  "_comment": "Registro de agentes. global_dir/workspace_dir: dónde buscan skills. detect: ejecutables o rutas (admite ${VAR:-def}, ~ y comodines *). driver: codex | claude | generic | handoff. skill_ref: cómo pedirle que use una skill ({name}). rules_file: archivo de reglas globales que `coord modo on` usa para encender el modo coordinador.",
+  "claude": {
+    "label": "Claude Code",
+    "global_dir": "${CLAUDE_CONFIG_DIR:-~/.claude}/skills",
+    "workspace_dir": ".claude/skills",
+    "detect": [
+      "claude",
+      "~/.local/bin/claude.exe",
+      "${LOCALAPPDATA:-~/AppData/Local}/Claude-Data/*/claude-code/*/*/claude.exe"
+    ],
+    "driver": "claude",
+    "skill_ref": "/{name}",
+    "invoke_hint": "/coordinador  ·  /cli-anything build ./gimp",
+    "rules_file": "${CLAUDE_CONFIG_DIR:-~/.claude}/CLAUDE.md"
+  },
+  "codex": {
+    "label": "OpenAI Codex",
+    "global_dir": "${CODEX_HOME:-~/.codex}/skills",
+    "workspace_dir": ".agents/skills",
+    "detect": [
+      "${LOCALAPPDATA:-~/AppData/Local}/OpenAI/Codex/bin/*/codex.exe",
+      "codex"
+    ],
+    "driver": "codex",
+    "skill_ref": "${name}",
+    "invoke_hint": "$coordinador  ·  $cli-anything build ./gimp",
+    "rules_file": "${CODEX_HOME:-~/.codex}/AGENTS.md"
+  },
+  "antigravity": {
+    "label": "Google Antigravity (Gemini)",
+    "global_dir": "~/.gemini/config/skills",
+    "workspace_dir": ".agents/skills",
+    "detect": [
+      "antigravity",
+      "${LOCALAPPDATA:-~/AppData/Local}/Programs/antigravity/Antigravity.exe",
+      "/Applications/Antigravity.app/Contents/MacOS/Electron"
+    ],
+    "driver": "handoff",
+    "skill_ref": "la skill {name}",
+    "invoke_hint": "Usá la skill coordinador  ·  Usá la skill cli-anything en modo build sobre ./gimp",
+    "rules_file": "~/.gemini/config/rules/coordinador.md",
+    "rules_frontmatter": "---\ntrigger: always_on\n---\n"
+  },
+  "gemini-cli": {
+    "label": "Gemini CLI",
+    "global_dir": "~/.gemini/skills",
+    "workspace_dir": ".gemini/skills",
+    "detect": [
+      "gemini"
+    ],
+    "driver": "generic",
+    "cmd_execute": [
+      "{exe}",
+      "--approval-mode",
+      "auto_edit"
+    ],
+    "cmd_consult": [
+      "{exe}"
+    ],
+    "skill_ref": "la skill {name}",
+    "invoke_hint": "usá la skill coordinador",
+    "rules_file": "~/.gemini/GEMINI.md"
+  }
+}

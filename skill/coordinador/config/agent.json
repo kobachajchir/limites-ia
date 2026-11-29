@@ -1,0 +1,7 @@
+{
+  "host_agent": "claude",
+  "python": "python",
+  "harness_root": null,
+  "language": "es",
+  "scope": "global"
+}
