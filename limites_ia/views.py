@@ -551,23 +551,27 @@ def panel(rows, t, u, now, last_refresh, hover_btn=None, press_btn=None, press_a
     c.rrect(m, m, m + W_, m + H_, pr, fill=t["panel_bg"], outline=t["panel_border"], width=1)
     # cabecera
     x0, y0 = m + side + p, m
-    c.text(x0, y0 + 22 * u, "Límites IA", 15 * u, "semibold")
     hits = {}
     bx = m + W_ - p
+    bw = 30 * u
     buttons = [("close", "close"), ("settings", "gear"), ("refresh", "refresh")]
     if coord_button:
         buttons.append(("coord:panel", "coord_close" if coord_state is not None else "coord_open"))
     for name, glyph in buttons:
-        bw = 30 * u
-        b = (bx - bw, y0 + 15 * u, bx, y0 + 15 * u + bw)
-        selected = name == "coord:panel" and coord_state is not None
+        is_coord = name == "coord:panel"
+        left = x0 if is_coord else bx-bw
+        b = (left, y0+15*u, left+bw, y0+15*u+bw)
+        selected = is_coord and coord_state is not None
         draw = partial(_header_button, u=u, t=t, glyph=glyph, selected=selected, motion=motion)
         if controls is None:
             draw(c, b, hover_btn == name, press_amount if press_btn == name else 0)
         else:
             controls[name] = (b, draw)
         hits[name] = b
-        bx -= bw + 6 * u
+        if is_coord:
+            x0 += bw + 8*u
+        else:
+            bx -= bw + 6*u
     if any(ui.kind_of(row['account']) == 'codex' for row in rows):
         b = (bx-30*u, y0+15*u, bx, y0+45*u)
         draw = partial(_fast_button, t=t, u=u, active=fast_mode, pending=fast_pending, motion=motion)
@@ -578,6 +582,7 @@ def panel(rows, t, u, now, last_refresh, hover_btn=None, press_btn=None, press_a
         if fast_mode is not None and not fast_pending:
             hits[FAST_TOGGLE] = b
         bx = b[0]-6*u
+    c.text(x0, y0+22*u, 'Límites IA', 15*u, 'semibold')
     updated = c.fit('Actualizado ' + core.fmt_ago(last_refresh, now), 10*u, 'regular', bx-x0)
     c.text(x0, y0+41*u, updated, 10*u, fill=t['sub'])
     # filas
