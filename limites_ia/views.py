@@ -4,7 +4,7 @@ import os
 import time
 import datetime as dt
 from functools import lru_cache, partial
-from math import ceil, floor, pi, sin
+from math import ceil, cos, floor, pi, sin
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
@@ -236,6 +236,94 @@ def reset_badge(base, theme, u, layout, count):
     return result, (*offset, *size)
 
 
+def floating_pill_theme(t):
+    card = (*solid(t['panel_bg'], t['card'])[:3], 255)
+    return dict(t, pill_bg=card, pill_border=None, pill_radius=0)
+
+
+def floating_pill_frame(image, t):
+    w, h = image.size
+    canvas = C(w, h, t)
+    canvas.rrect(0, 0, w, h, min(w, h)/2, fill=t['pill_bg'])
+    rounded = canvas.image()
+    frame = Image.new('RGBA', image.size, t['pill_bg'])
+    frame.alpha_composite(image)
+    frame.putalpha(rounded.getchannel('A'))
+    return frame
+
+
+def pill_dividers(image, t, layout, boundaries):
+    draw = ImageDraw.Draw(image, 'RGBA')
+    w, h = image.size
+    color = ui.with_alpha(t['faint'], 125)
+    for boundary in boundaries:
+        if layout == 'horizontal':
+            line = (boundary, round(h*.28), boundary, round(h*.72))
+        else:
+            line = (round(w*.1), boundary, round(w*.9), boundary)
+        draw.line(line, fill=color)
+
+
+def pill_transition(source, target, t, progress):
+    w, h = (round(a+(b-a)*progress) for a, b in zip(source.size, target.size))
+    old, new = (Image.new('RGBA', (w, h)) for _ in range(2))
+    old.paste(source, (w-source.width, (h-source.height)//2))
+    new.paste(target, (w-target.width, (h-target.height)//2))
+    return floating_pill_frame(Image.blend(old, new, progress), t)
+
+
+def _pill_chevrons(c, cx, cy, u, color, *, expand=False):
+    outer, inner = (1.3, 4.1) if expand else (4.1, 1.3)
+    for side in (-1, 1):
+        points = [(c.s(cx+side*outer*u), c.s(cy-3.2*u)), (c.s(cx+side*inner*u), c.s(cy)),
+                  (c.s(cx+side*outer*u), c.s(cy+3.2*u))]
+        c.d.line(points, fill=color, width=max(1, round(c.s(1.25*u))), joint='curve')
+
+
+def collapse_pill_button(base, t, u, hover):
+    h = base.height
+    w = max(round(27*u), round(h*.7))
+    c = C(w, h, t)
+    c.rrect(0, 0, w, h, 6*u, fill=t['pill_bg'], outline=t['pill_border'])
+    if hover:
+        c.rrect(3*u, 5*u, w-4*u, h-5*u, 6*u, fill=t['pill_hover'])
+    _pill_chevrons(c, w/2, h/2, u, t['text'] if hover else t['sub'])
+    result = Image.new('RGBA', (base.width+w, h))
+    result.alpha_composite(base)
+    result.alpha_composite(c.image(), (base.width, 0))
+    return result, (base.width, 0, result.width, h)
+
+
+def compact_pill(rows, t, u, hover):
+    size = round(58*u)
+    c = C(size, size, t)
+    cx = size/2
+    card = floating_pill_theme(t)['pill_bg']
+    fill = solid(card, t['pill_hover']) if hover else card
+    edge = solid(fill, t['track'])
+    c.circle(cx, cx, cx-1.5*u, fill=fill, outline=edge, width=u)
+
+    orbit = 15*u
+    c.circle(cx, cx, orbit, outline=edge, width=.7*u)
+    radius = min(6.3*u, orbit*sin(pi/max(2, len(rows)))*.85)
+    for index, row in enumerate(rows):
+        angle = 2*pi*index/len(rows)-pi/2
+        x, y = cx+orbit*cos(angle), cx+orbit*sin(angle)
+        f = worst(row)
+        color = level(t, f)
+        if radius < 3*u:
+            c.circle(x, y, radius, fill=color)
+            continue
+        stroke = min(1.15*u, radius*.24)
+        c.circle(x, y, radius, fill=fill)
+        c.ring(x, y, radius, None if f is None else f/100, color, stroke,
+               track=solid(fill, ui.with_alpha(color, 92)))
+        c.mark(ui.kind_of(row['account']), x, y, radius, acc_color(row), light_bg=t['light'], bg=fill)
+
+    _pill_chevrons(c, cx, cx, u, t['text'] if hover else t['faint'], expand=True)
+    return c.image()
+
+
 # ====================================================================== píldora horizontal
 def pill_h(rows, t, u, H, hover=None):
     pad, gap = coord_views.ACCOUNT_PAD*u, 3*u
@@ -255,7 +343,7 @@ def pill_h(rows, t, u, H, hover=None):
         c.ring(cx, cy, D / 2.0 - rw / 2.0 - 1 * u, None if f is None else f / 100.0, level(t, f), rw,
                track=t["track"])
         k = ui.kind_of(r["account"])
-        c.mark(k, cx, cy, D * 0.60, acc_color(r), light_bg=t["light"], dot=acc_color(r) if k == "codex" else None,
+        c.mark(k, cx, cy, D * 0.48, acc_color(r), light_bg=t["light"], dot=acc_color(r) if k == "codex" else None,
                bg=None)
         hits.append((x - gap / 2, x + D + gap / 2))
         x += D + gap
@@ -283,7 +371,7 @@ def pill_v(rows, t, u, hover=None):
         base = solid(t["panel_bg"], t["pill_hover"]) if hover == i else t["panel_bg"]
         c.ring(cx, cy, 12 * u, None if f is None else f / 100.0, level(t, f), rw, track=solid(base, t["track"]))
         k = ui.kind_of(r["account"])
-        c.mark(k, cx, cy, 14 * u, acc_color(r), light_bg=t["light"], dot=acc_color(r) if k == "codex" else None,
+        c.mark(k, cx, cy, 11 * u, acc_color(r), light_bg=t["light"], dot=acc_color(r) if k == "codex" else None,
                bg=solid(base, (0, 0, 0, 0)) if t["panel_bg"][3] == 255 else None)
         tx = pad + 36 * u
         name = c.fit(short_name(r["account"].get("name", "?")), 11 * u, "semibold", Wd - tx - 58 * u)
@@ -639,14 +727,15 @@ def button_tip(text, t, u):
     return c.image(), margin
 
 
-def anchor_preview(image, theme, progress):
+def anchor_preview(image, theme, progress, *, circular=False):
     if not progress:
         return image
     layer = Image.new('RGBA', image.size)
     x, y = image.size
     alpha = round(210*progress)
     color = (0, 135, 215, alpha) if theme['light'] else (100, 209, 255, alpha)
-    ImageDraw.Draw(layer).rounded_rectangle((1, 1, x-2, y-2), radius=min(10, y//2),
+    radius = (y-3)/2 if circular else min(10, y//2)
+    ImageDraw.Draw(layer).rounded_rectangle((1, 1, x-2, y-2), radius=radius,
                                            fill=(*color[:3], round(alpha*.2)), outline=color, width=2)
     return Image.alpha_composite(image, layer)
 

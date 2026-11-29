@@ -170,10 +170,8 @@ def attach_pill(base, t, u, state, layout, phase=None):
     if not transparent:
         bg = (*bg[:3], 255)
     c.rrect(0, 0, w-1, h-1, min(6*u, h/2), fill=bg, outline=t['pill_border'])
-    if layout != 'horizontal':
-        c.d.line(c.box(w*.1, 1, w*.9, 1), fill=t['sub'], width=1)
     thinker, executor = state.pair
-    size = min(h*.46, 20*u)
+    size = min(h*.37, 16*u)
     cx, cy = w*.49, h*.49
     start = cx-size*.31, cy-size*.28
     end = cx+size*.31, cy+size*.28
@@ -181,7 +179,7 @@ def attach_pill(base, t, u, state, layout, phase=None):
     extent = max(2, round(c.s(size)))
     front = _placed_logo(thinker, c.img.size, extent, front_pos)
     back = _placed_logo(executor, c.img.size, extent, back_pos)
-    padding = max(2, round(c.s(h*.066)))
+    padding = max(2, round(c.s(size*.14)))
     footprint = front.point(lambda a: 255 if a >= 35 else 0)
     cut = footprint.filter(ImageFilter.MaxFilter(2*padding+1))
     back = ImageChops.multiply(back, ImageChops.invert(cut))
@@ -221,14 +219,6 @@ def attach_pill(base, t, u, state, layout, phase=None):
     combined = Image.new('RGBA', size)
     combined.alpha_composite(base)
     combined.alpha_composite(side, offset)
-    if layout == 'horizontal':
-        logos = ImageChops.lighter(back, front)
-        logo_box = logos.getbbox()
-        ring_right = base.width-(ACCOUNT_PAD+1+t['ring_w']/2)*u
-        logos_left = base.width+(logo_box[0]/c.SS if logo_box else w/2)
-        separator = round((ring_right+logos_left)/2)
-        ImageDraw.Draw(combined, 'RGBA').line((separator, round(h*.27), separator, round(h*.73)),
-                                               fill=t['faint'], width=1)
     bounds = (*offset, size[0], size[1])
     if activity is not None and phase is not None:
         combined = activity_frame(combined, bounds, activity, phase)

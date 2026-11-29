@@ -1,22 +1,20 @@
 # Límites IA
 
-Widget para **Windows 11** que reúne el margen de uso de varias cuentas de IA en una píldora junto a la bandeja del sistema. Hecho en Python y Pillow, sin navegador embebido.
+**Límites IA** es un widget para **Windows 11** que reúne los límites de uso de Codex, Claude y Google Antigravity. Consultá cuánto uso queda y cuándo se renueva desde la barra de tareas o desde un control flotante en el escritorio. Está desarrollado en Python y Pillow.
 
 ![Panel con datos de demostración](docs/panel-demo.png)
 
 **Versión 3.6.1.** Proyecto independiente, sin afiliación con OpenAI, Anthropic o Google.
 
-## Qué muestra
+## Funciones principales
 
-- Codex: uso de 5 horas y semanal, con filas por workspace Personal, Business y otros.
-- Claude: límites exactos cuando hay una fuente disponible; estimación calibrada o estado sin datos como alternativa.
-- Antigravity: grupos Gemini y Claude/GPT, sujetos a lo que exponga el servidor local.
-- Porcentaje **libre**, cuenta regresiva y hora local del reinicio; incluye fecha si ocurre otro día.
-- Panel con apertura y cierre animados, botones con feedback de presión y cierre por ✕, píldora o clic afuera.
-- Temas Windows 11, claro y oscuro; tamaño, opacidad, disposición y desenfoque configurables desde el menú de la bandeja.
-- Servidor MCP opcional para consultar límites desde los agentes.
-- Coordinador en la píldora y en un panel lateral, con selección de roles y seguimiento de corridas.
-- Saldo de resets otorgados en cada tarjeta de Codex. Hacé clic para ver el tipo y el vencimiento.
+- **Codex.** Ventanas de 5 horas y semanal por workspace, saldo y vencimiento de los resets otorgados y acceso a la preferencia de modo Fast.
+- **Claude.** Límites exactos cuando hay datos disponibles, con una estimación calibrada cuando corresponde.
+- **Google Antigravity.** Límites por grupo de modelos Gemini y Claude/GPT, según los datos disponibles en el servidor local.
+- **Píldora y panel.** Porcentaje disponible, cuenta regresiva y hora local del próximo reinicio. El control flotante se puede contraer en un círculo compacto con las cuentas dispuestas en anillo.
+- **Personalización.** Temas Windows 11, claro y oscuro, con tamaño, opacidad, disposición y desenfoque ajustables.
+- **Coordinador.** Panel lateral para elegir roles y seguir corridas. Su acceso en la píldora se puede ocultar desde el menú.
+- **MCP opcional.** Los agentes conectados pueden consultar los límites desde su cliente.
 
 ## Requisitos e instalación
 
@@ -55,17 +53,23 @@ El instalador copia el código a `%LOCALAPPDATA%\LimitesIA`. No requiere adminis
 
 ## Uso y personalización
 
-Hacé clic en la píldora o en el icono de bandeja para abrir el panel. El menú de clic derecho permite configurar cuentas, tamaño, estilo, opacidad, anclaje y datos manuales.
+Hacé clic en una burbuja de cuenta o en el icono de la bandeja para abrir el panel. Con clic derecho podés configurar las cuentas, el tamaño, el estilo, la opacidad y el anclaje.
+
+### Píldora flotante y modo compacto
+
+Arrastrá la píldora fuera de la barra de tareas para dejarla flotando. En el escritorio toma el color de fondo de las tarjetas del tema activo. Para volver a anclarla, arrastrala sobre la barra y soltala cuando aparezca **Anclar**.
+
+El botón **Contraer control** aparece en la píldora horizontal flotante. Al pulsarlo, las burbujas de las cuentas se agrupan en un círculo. Hacé clic en el círculo para **Expandir control**. El cambio entre ambas formas está animado cuando Windows tiene activadas las animaciones.
+
+En el menú de clic derecho, **Mostrar Coordinador** controla si aparece el acceso al Coordinador en la píldora. Las secciones visibles se separan automáticamente y el panel lateral sigue accesible desde el encabezado de Límites IA.
+
+### Apariencia del panel
 
 **Desenfoque del panel (Windows 11)** permite elegir Desactivado, Suave (18 px), Medio (36 px, predeterminado) o Intenso (64 px). El panel compone una instantánea desenfocada del fondo en RAM. Con desenfoque, la opción Opacidad cambia el tinte del panel y el texto mantiene su contraste. Los temas Claro y Oscuro conservan su opacidad normal.
 
 Los botones responden al presionar y vuelven a su estado normal en 120 ms. El panel usa fade y desplazamiento de 190 ms. Si Windows desactiva las animaciones de interfaz, conserva el fade y la respuesta de color sin desplazamiento ni contracción.
 
-Para anclar la píldora, arrastrala sobre la barra de tareas. El reflejo y el texto
-**Anclar** indican dónde se puede soltar. Si salís de la barra, vuelve a su aspecto normal.
-
-Dejá el mouse sobre un botón para ver su acción y su estado. En el encabezado, la
-flecha izquierda abre el lateral del Coordinador y la flecha derecha lo pliega.
+Dejá el mouse sobre un botón para ver su acción y su estado. Usá la flecha del encabezado para abrir o plegar el lateral del Coordinador. El rayo cambia la preferencia predeterminada de modo Fast en Codex. La onda dorada aparece al activar Fast o abrir el panel con el modo activo.
 
 La hora corresponde a la zona horaria local de Windows, en formato 24 h. Ejemplo: `2h 00m · 20:30`; un reinicio futuro muestra `3d 0h · 01/12 18:30`. Cuando el proveedor no informa un reinicio, se mantiene `sin uso` o `7 d móvil`: no se inventa una hora.
 

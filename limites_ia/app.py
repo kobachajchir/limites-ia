@@ -18,6 +18,7 @@ from . import (codex_speed, coordinator, coord_chat, coord_expression, coord_ins
 from .widget import CalibrateDialog, ManualDialog, Settings, single_instance
 
 ANIM_MS = 190
+PILL_MORPH_MS = 220
 FAST_WAVE_MS = 260
 BUTTON_TIP_MS = 400
 MODE_SLIDE_SECONDS = .16
@@ -43,6 +44,8 @@ class App:
         self.layout = self.cfg.get("layout", "horizontal")
         self.ui_scale = float(self.cfg.get("ui_scale", 1.3))
         self.dock = bool(self.cfg.get("dock", True))
+        self.pill_compact = bool(self.cfg.get('pill_compact', False)) and not self.dock and self.layout == 'horizontal'
+        self.show_pill_coordinator = bool(self.cfg.get('show_pill_coordinator', True))
         self.show_bubble = bool(self.cfg.get("show_bubble", True))
         self.show_reset_total = bool(self.cfg.get("show_reset_total", False))
         self.opacity = float(self.cfg.get("opacity", 1.0))
@@ -101,6 +104,9 @@ class App:
         self._coord_after = None
         self._pill_base = None
         self._pill_frame = None
+        self._pill_transition = None
+        self._pill_action_hover = False
+        self._collapse_hit = None
         self.reset_hit = None
         self.reset_panel = False
         self._reset_account = None
@@ -275,24 +281,55 @@ class App:
         return h
 
     # ------------------------------------------------------------------ píldora
-    def render_pill(self):
+    def render_pill(self, *, anchor=None):
         rows = self.view_rows()
         if self.show_reset_total:
             self.reset_count, _ = views.banked_resets(rows, time.time())
-        if self.layout == "horizontal":
-            img, self.hits = views.pill_h(rows, self.t, self.u, self.pill_height(), self.hover)
+        self._pill_theme = views.floating_pill_theme(self.t) if self.layout == 'horizontal' and not self.dock else self.t
+        if self.pill_compact:
+            self.hits = []
+        elif self.layout == "horizontal":
+            self._pill_base, self.hits = views.pill_h(rows, self._pill_theme, self.u, self.pill_height(), self.hover)
         else:
-            img, self.hits = views.pill_v(rows, self.t, self.u, self.hover)
-        self._pill_base = img
-        self._rebuild_pill()
+            self._pill_base, self.hits = views.pill_v(rows, self._pill_theme, self.u, self.hover)
+        self._rebuild_pill(anchor=anchor)
 
-    def _rebuild_pill(self):
-        self._pill_frame, self.coord_hit, self._coord_glow = coord_views.attach_pill(
-            self._pill_base, self.t, self.u, self.coord_state, self.layout)
-        self.reset_hit = None
-        if self.show_reset_total:
-            self._pill_frame, self.reset_hit = views.reset_badge(
-                self._pill_frame, self.t, self.u, self.layout, self.reset_count)
+    def _rebuild_pill(self, *, anchor=None):
+        self._collapse_hit = self.coord_hit = self.reset_hit = self._coord_glow = None
+        t = self._pill_theme
+        if self.pill_compact:
+            frame = views.compact_pill(self.view_rows(), t, self.u, self._pill_action_hover)
+        else:
+            frame = self._pill_base
+            boundaries = []
+            edge = 0 if self.layout == 'horizontal' else 1
+            has_section = bool(self.hits)
+            if self.show_pill_coordinator:
+                if has_section:
+                    boundaries.append(frame.size[edge])
+                frame, self.coord_hit, self._coord_glow = coord_views.attach_pill(
+                    frame, t, self.u, self.coord_state, self.layout)
+                has_section = True
+            if self.show_reset_total:
+                if has_section:
+                    boundaries.append(frame.size[edge])
+                frame, self.reset_hit = views.reset_badge(frame, t, self.u, self.layout, self.reset_count)
+                has_section = True
+            floating = self.layout == 'horizontal' and not self.dock
+            if floating:
+                if has_section:
+                    boundaries.append(frame.width)
+                frame, self._collapse_hit = views.collapse_pill_button(frame, t, self.u, self._pill_action_hover)
+            if boundaries:
+                views.pill_dividers(frame, t, self.layout, boundaries)
+            if floating:
+                frame = views.floating_pill_frame(frame, t)
+        self._pill_frame = frame
+        if anchor is not None:
+            right, center_y = anchor
+            sw, sh = self.screen()
+            self.cfg['position'] = [max(0, min(right-frame.width, sw-frame.width)),
+                                    max(0, min(center_y-frame.height//2, sh-frame.height))]
         self._present_pill(self._pill_frame)
         self._schedule_coord_frame()
 
@@ -300,8 +337,10 @@ class App:
         if not self.show_bubble:
             self.pill.hide()
             return
+        if self._pill_transition is not None:
+            return
         if self.pill.dragging:
-            frame = views.anchor_preview(img, self.t, self._anchor_progress)
+            frame = views.anchor_preview(img, self.t, self._anchor_progress, circular=self.pill_compact)
             self.pill.show(frame, self.pill.x, self.pill.y, 255 * self.opacity)
             return
         x, y = self.pill_xy(*img.size)
@@ -314,21 +353,65 @@ class App:
                 return i
         return None
 
+    def _toggle_compact_pill(self):
+        if self.dock or self.layout != 'horizontal' or self._pill_transition is not None:
+            return
+        self.hide_tip()
+        self.close_panel(instant=True)
+        right = self.pill.x + self.pill.w
+        center_y = self.pill.y + self.pill.h//2
+        if self.motion and self.pill.visible:
+            self._pill_transition = (self._pill_frame, self.pill.x, self.pill.y)
+        self.pill_compact = not self.pill_compact
+        self.hover = None
+        self._pill_action_hover = False
+        self.cfg['pill_compact'] = self.pill_compact
+        self.render_pill(anchor=(right, center_y))
+        core.save_config(self.cfg)
+        if self._pill_transition is not None:
+            self._animate_pill_transition(self._pill_transition, time.monotonic())
+
+    def _animate_pill_transition(self, transition, started):
+        if self._pill_transition is not transition:
+            return
+        elapsed = (time.monotonic()-started)*1000
+        if (elapsed >= PILL_MORPH_MS or self.dock or self.layout != 'horizontal' or
+                self.pill.dragging or not self.show_bubble):
+            self._pill_transition = None
+            self._present_pill(self._pill_frame)
+            return
+        source, x0, y0 = transition
+        target = self._pill_frame
+        x1, y1 = self.pill_xy(*target.size)
+        progress = ui.ease_out(elapsed/PILL_MORPH_MS)
+        frame = views.pill_transition(source, target, self._pill_theme, progress)
+        self.pill.show(frame, round(x0+(x1-x0)*progress), round(y0+(y1-y0)*progress), 255*self.opacity)
+        self.root.after(16, self._animate_pill_transition, transition, started)
+
     def pill_event(self, kind, x, y):
         if kind == "dragstart":
+            if self._pill_transition is not None:
+                self._pill_transition = None
+                self._present_pill(self._pill_frame)
             self.tb = winshell.taskbar() or self.tb
             self._clear_anchor_preview()
             self.hide_tip()
             self.close_panel(instant=True)
+            return
+        if self._pill_transition is not None and kind in ('click', 'move', 'leave'):
             return
         if kind == "dragmove":
             self._preview_anchor(self._over_taskbar(x, y))
             return
         if kind == "drop":
             self.dock = self._anchor_target
+            if self.dock:
+                self.pill_compact = False
             self._clear_anchor_preview()
             self.pill.drag_threshold = int((12 if self.dock else 5)*self.dpi)
-            self.cfg["dock"] = self.dock
+            self.cfg.update(dock=self.dock, pill_compact=self.pill_compact)
+            self.hover = None
+            self._pill_action_hover = False
             if not self.dock:
                 self.cfg["position"] = [x, y]
             core.save_config(self.cfg)
@@ -339,7 +422,9 @@ class App:
             self.render_pill()
             return
         if kind == "click":
-            if self._hit_rect(self.reset_hit, x, y):
+            if self.pill_compact or self._hit_rect(self._collapse_hit, x, y):
+                self._toggle_compact_pill()
+            elif self._hit_rect(self.reset_hit, x, y):
                 self._toggle_resets()
             elif self._hit_rect(self.coord_hit, x, y):
                 if self.panel_open and self.coord_side and not self.reset_panel:
@@ -358,18 +443,23 @@ class App:
         if kind == "leave":
             if self.pill.dragging:
                 return
-            if self.hover is not None:
+            if self.hover is not None or self._pill_action_hover:
                 self.hover = None
+                self._pill_action_hover = False
                 self.render_pill()
             self.hide_tip()
             return
         if kind == "move" and not self.pill.dragging:
-            i = self.hit_index(x, y)
-            if i != self.hover:
+            over_action = self.pill_compact or self._hit_rect(self._collapse_hit, x, y)
+            i = None if over_action else self.hit_index(x, y)
+            if (i, over_action) != (self.hover, self._pill_action_hover):
                 self.hover = i
+                self._pill_action_hover = over_action
                 self.render_pill()
-                if i is None or self.panel_open:
+                if self.panel_open or (i is None and not over_action):
                     self.hide_tip()
+                elif over_action:
+                    self.show_pill_action_tip()
                 else:
                     self.show_tip(i)
 
@@ -470,7 +560,7 @@ class App:
                 self.render_panel()
 
     def _schedule_coord_frame(self):
-        if self._coord_after is None and self.coord_state.active and self.motion and self.show_bubble:
+        if self._coord_after is None and self._coord_glow and self.motion and self.show_bubble:
             self._coord_after = self.root.after(33, self._coord_frame)
 
     def _coord_frame(self):
@@ -1053,6 +1143,16 @@ class App:
         win.lift()
 
     # ------------------------------------------------------------------ tooltip
+    def show_pill_action_tip(self):
+        label = 'Expandir control' if self.pill_compact else 'Contraer control'
+        img, margin = views.button_tip(label, self.t, self.u)
+        sw, sh = self.screen()
+        center = self.pill.w/2 if self.pill_compact else (self._collapse_hit[0]+self._collapse_hit[2])/2
+        x = max(-margin, min(self.pill.x+center-img.width/2, sw-img.width+margin))
+        gap = 6*self.dpi-margin
+        y = self.pill.y-img.height-gap if self.pill.y > sh/2 else self.pill.y+self.pill.h+gap
+        self.tipw.show(img, x, y, 255)
+
     def show_tip(self, i):
         rows = self.view_rows()
         if not 0 <= i < len(rows):
@@ -1567,6 +1667,7 @@ class App:
              ("sub", "Desenfoque del panel (Windows 11)", blurs),
              ("item", "dock", "Anclar a la barra de tareas", self.dock),
              ("item", "bubble", "Mostrar píldora", self.show_bubble),
+             ("item", "pill_coordinator", "Mostrar Coordinador", self.show_pill_coordinator),
              ("item", "reset_total", "Mostrar contador general de resets en la píldora", self.show_reset_total),
              ("sep",),
              ("item", "settings", "Configurar cuentas…", False),
@@ -1605,8 +1706,12 @@ class App:
                 self.render_panel()
         elif c == "dock":
             self.dock = not self.dock
+            if self.dock:
+                self.pill_compact = False
+            self.hover = None
+            self._pill_action_hover = False
             self.pill.drag_threshold = int((12 if self.dock else 5) * self.dpi)
-            self.set_cfg(dock=self.dock)
+            self.set_cfg(dock=self.dock, pill_compact=self.pill_compact)
             self.tb = winshell.taskbar()
             self.close_panel(instant=True)
             self.render_pill()
@@ -1614,6 +1719,10 @@ class App:
             self.show_bubble = not self.show_bubble
             self.set_cfg(show_bubble=self.show_bubble)
             self.render_pill()
+        elif c == 'pill_coordinator':
+            self.show_pill_coordinator = not self.show_pill_coordinator
+            self.set_cfg(show_pill_coordinator=self.show_pill_coordinator)
+            self._rerender()
         elif c.startswith("style:"):
             self.style = c[6:]
             self.t = views.theme(self.style)
@@ -1621,8 +1730,11 @@ class App:
             self._rerender()
         elif c.startswith("layout:"):
             self.layout = c[7:]
-            self.set_cfg(layout=self.layout)
+            if self.layout != 'horizontal':
+                self.pill_compact = False
+            self.set_cfg(layout=self.layout, pill_compact=self.pill_compact)
             self.hover = None
+            self._pill_action_hover = False
             self._rerender()
         elif c.startswith("size:"):
             self.ui_scale = float(c[5:])
