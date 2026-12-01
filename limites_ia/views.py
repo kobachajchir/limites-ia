@@ -56,9 +56,9 @@ STYLES = [("win11", "Windows 11 (transparente, sigue el tema de Windows)"),
           ("claro", "Claro (opaco)"), ("oscuro", "Oscuro (opaco)")]
 
 
-def _dark(panel_alpha=246, pill=None, font="segoe", radius=16, card_r=12):
+def _dark(panel_alpha=255, pill=None, font="segoe", radius=16, card_r=12):
     return {"name": "oscuro", "light": False, "font": font,
-            "pill_bg": pill or ui.PILL_BG, "pill_border": None if pill else ui.BORDER,
+            "pill_bg": pill or ui.with_alpha(ui.PILL_BG, 255), "pill_border": None if pill else ui.BORDER,
             "pill_hover": (255, 255, 255, 18), "pill_radius": None if not pill else 6,
             "panel_bg": (24, 26, 32, panel_alpha), "panel_border": (255, 255, 255, 24), "panel_r": radius,
             "card": (255, 255, 255, 10), "card_border": None, "card_r": card_r,
@@ -67,9 +67,9 @@ def _dark(panel_alpha=246, pill=None, font="segoe", radius=16, card_r=12):
             "button": (255, 255, 255, 12), "shadow": 120, "ring_w": 3.0}
 
 
-def _light(panel_alpha=252, pill=None, font="segoe", radius=16, card_r=12):
+def _light(panel_alpha=255, pill=None, font="segoe", radius=16, card_r=12):
     return {"name": "claro", "light": True, "font": font,
-            "pill_bg": pill or (250, 250, 251, 245), "pill_border": None if pill else (0, 0, 0, 30),
+            "pill_bg": pill or (250, 250, 251, 255), "pill_border": None if pill else (0, 0, 0, 30),
             "pill_hover": (0, 0, 0, 14), "pill_radius": None if not pill else 6,
             "panel_bg": (250, 250, 251, panel_alpha), "panel_border": (0, 0, 0, 30), "panel_r": radius,
             "card": (0, 0, 0, 7), "card_border": (0, 0, 0, 12), "card_r": card_r,
@@ -412,14 +412,14 @@ def _panel_shadow(size, bounds, radius, blur, alpha):
     return result
 
 
-def _header_button(c, box, hover, amount, *, u, t, glyph, selected, motion):
+def _header_button(c, box, hover, amount, *, u, t, glyph, selected, motion, rotation=0):
     x1, y1, x2, y2 = box
     fill = solid(t["panel_bg"], t["pill_hover"] if hover or selected else t["button"])
     fill = ui.blend(fill, solid(t["panel_bg"], ui.with_alpha(t["text"], 60)), amount)
     inset = amount * u if motion else 0
     c.rrect(x1+inset, y1+inset, x2-inset, y2-inset, 7*u, fill=fill)
     _glyph(c, glyph, (x1+x2)/2, (y1+y2)/2, 13*u*(1-.06*amount if motion else 1),
-           t["text"] if hover else t["sub"])
+           t["text"] if hover else t["sub"], rotation=rotation)
 
 
 def reset_geometry(count, u):
@@ -538,13 +538,12 @@ def _fast_button(c, box, hover, amount, *, t, u, active, pending, motion, wave=N
 def panel(rows, t, u, now, last_refresh, hover_btn=None, press_btn=None, press_amount=0.0, motion=True,
           *, coord_state=None, coord_pending=False, coord_button=False, controls=None,
           mode_selection=None, pending_mode=None, comm_reveal=0, comm_layout=False, expr_position=None,
-          fast_mode=False, fast_pending=False):
+          fast_mode=False, fast_pending=False, coord_rules=None, coord_applying=False):
     side = coord_views.SIDE_WIDTH * u if coord_state is not None else 0
     w, h, W_, H_, m = panel_geometry(len(rows), u, coord_state, comm_layout)
     p = 16 * u
     head = 56 * u
     rh, gap = 112 * u, 8 * u
-    foot = 34 * u
     c = PanelCanvas(w, h, t)
     pr = t["panel_r"] * u
     c.img.paste(_panel_shadow((w, h), (m, m+6*u, m+W_, m+H_+6*u), pr, 14*u, t["shadow"]))
@@ -598,12 +597,12 @@ def panel(rows, t, u, now, last_refresh, hover_btn=None, press_btn=None, press_a
             else:
                 controls[name] = control
         y += rh + gap
-    c.text(m + side + (W_-side) / 2, m + H_ - foot / 2, "Clic derecho: opciones  ·  pasá el mouse por la píldora para el detalle",
+    c.text(m + side + (W_-side) / 2, m + H_ - 17*u, "Clic derecho: opciones  ·  pasá el mouse por la píldora para el detalle",
            9.5 * u, fill=t["faint"], anchor="mm")
     if coord_state is not None:
         coord_views.sidebar(c, t, u, m, m, H_, coord_state, hover_btn, press_btn, press_amount,
                             hits, coord_pending, controls, mode_selection, pending_mode, comm_reveal, comm_layout,
-                            expr_position=expr_position)
+                            expr_position=expr_position, rules_status=coord_rules, applying=coord_applying)
     return c.img, hits, m
 
 
@@ -676,7 +675,7 @@ def _row(c, t, u, r, x1, y, x2, rh, now, motion):
     return reset
 
 
-def _glyph(c, kind, cx, cy, s, color):
+def _glyph(c, kind, cx, cy, s, color, *, rotation=0):
     w = max(1, int(c.s(1.6 * s / 13)))
     h = s / 2.0
     if kind == 'fast':
@@ -701,12 +700,11 @@ def _glyph(c, kind, cx, cy, s, color):
         c.d.line(c.box(cx - h * 0.7, cy - h * 0.7, cx + h * 0.7, cy + h * 0.7), fill=color, width=w)
         c.d.line(c.box(cx - h * 0.7, cy + h * 0.7, cx + h * 0.7, cy - h * 0.7), fill=color, width=w)
     elif kind == "refresh":
-        c.d.arc(c.box(cx - h, cy - h, cx + h, cy + h), start=-60, end=250, fill=color, width=w)
-        import math
-        a = math.radians(-60)
-        ex, ey = cx + h * math.cos(a), cy + h * math.sin(a)
-        c.d.polygon([(c.s(ex + h * 0.45), c.s(ey - h * 0.05)), (c.s(ex - h * 0.15), c.s(ey - h * 0.55)),
-                     (c.s(ex - h * 0.1), c.s(ey + h * 0.35))], fill=color)
+        c.d.arc(c.box(cx-h, cy-h, cx+h, cy+h), start=-60+rotation, end=250+rotation, fill=color, width=w)
+        angle = rotation*pi/180
+        sine, cosine = sin(angle), cos(angle)
+        points = ((.95, -.916), (.35, -1.416), (.4, -.516))
+        c.d.polygon([(c.s(cx+h*(x*cosine-y*sine)), c.s(cy+h*(x*sine+y*cosine))) for x, y in points], fill=color)
     elif kind == "gear":
         import math
         for k in range(8):

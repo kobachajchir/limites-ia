@@ -325,9 +325,13 @@ def communication(state):
         key=lambda row: (-row[1], row[0]))
 
 
-def read_state(script, folders, config_path=None, process_alive=_process_alive):
+def config_file():
     home = Path(os.environ.get('AGENT_COORD_HOME') or '~/.agent-coordinator').expanduser()
-    config_path = config_path or home / 'config.json'
+    return home / 'config.json'
+
+
+def read_state(script, folders, config_path=None, process_alive=_process_alive):
+    config_path = config_path or config_file()
     config = _read(config_path)
     config_error = config_path.is_file() and not config
     mode, thinker, executor = (config.get(key, default) for key, default in

@@ -13,6 +13,8 @@ import tkinter as tk
 from tkinter import filedialog, ttk
 from pathlib import Path
 
+from PIL import Image
+
 from . import (codex_speed, coordinator, coord_chat, coord_expression, coord_install, coord_models, coord_views,
                core, ui, usage_ledger, views, winshell)
 from .widget import CalibrateDialog, ManualDialog, Settings, single_instance
@@ -20,6 +22,7 @@ from .widget import CalibrateDialog, ManualDialog, Settings, single_instance
 ANIM_MS = 190
 PILL_MORPH_MS = 220
 FAST_WAVE_MS = 260
+REFRESH_SPIN_MS = 280
 BUTTON_TIP_MS = 400
 MODE_SLIDE_SECONDS = .16
 BLUR_LEVELS = ((0, "Desactivado"), (18, "Suave"), (36, "Medio"), (64, "Intenso"))
@@ -55,7 +58,7 @@ class App:
         self.blur_radius = max(0, min(BLUR_MAX, radius))
         self.cfg.update(blur_radius=self.blur_radius, blur_profile=2)
         self._backdrop = None
-        self._panel_alpha = 255*self.opacity
+        self._panel_alpha = self._surface_alpha
         self._comm_open = False
         self._comm_progress = 0.
         self._comm_slide = None
@@ -77,6 +80,8 @@ class App:
         self.press_btn = None
         self.press_amount = 0.0
         self._press_after = None
+        self._refresh_spin_at = None
+        self._refresh_spin_after = None
         self._press_origin = None
         self.hits = []
         self.panel_hits = {}
@@ -94,6 +99,8 @@ class App:
         self.coord_hit = None
         self.coord_side = False
         self.coord_pending = False
+        self._coord_applying = False
+        self._coord_rules_status = None
         self._coord_saving_mode = None
         self._mode_slide = None
         self._mode_after = None
@@ -154,6 +161,10 @@ class App:
     def u(self):
         return self.dpi * self.ui_scale
 
+    @property
+    def _surface_alpha(self):
+        return 255 * self.opacity if self.style == 'win11' else 255
+
     # ------------------------------------------------------------------ datos
     def refresh(self):
         cfg = self.cfg
@@ -191,12 +202,12 @@ class App:
                         messagebox.showerror('Fast Mode de Codex', val, parent=self.root)
                 elif kind == "coord_state":
                     self.coord_reading = False
-                    script, state, checked = val
+                    script, state, rules, checked = val
                     for old, new in checked:
                         if self._coord_notices.get(old.run.id) == old:
                             self._coord_notices[old.run.id] = new
                     if not self.coord_pending:
-                        self._set_coord_state(script, state)
+                        self._set_coord_state(script, state, rules)
                 elif kind == "coord_notice":
                     self._receive_coord_notice(val)
                 elif kind == "coord_saved":
@@ -204,6 +215,7 @@ class App:
                     attempted_mode = self._coord_saving_mode
                     self._coord_saving_mode = None
                     self.coord_pending = False
+                    self._coord_applying = False
                     error, snapshot = val
                     if error:
                         from tkinter import messagebox
@@ -322,8 +334,11 @@ class App:
                 frame, self._collapse_hit = views.collapse_pill_button(frame, t, self.u, self._pill_action_hover)
             if boundaries:
                 views.pill_dividers(frame, t, self.layout, boundaries)
-            if floating:
+            if floating or (self.layout == 'horizontal' and self.style != 'win11'):
                 frame = views.floating_pill_frame(frame, t)
+            elif self.style != 'win11':
+                surface = Image.new('RGBA', frame.size, t['panel_bg'])
+                frame = views.with_backdrop(frame, surface, 0, t['panel_r'] * self.u)
         self._pill_frame = frame
         if anchor is not None:
             right, center_y = anchor
@@ -341,10 +356,10 @@ class App:
             return
         if self.pill.dragging:
             frame = views.anchor_preview(img, self.t, self._anchor_progress, circular=self.pill_compact)
-            self.pill.show(frame, self.pill.x, self.pill.y, 255 * self.opacity)
+            self.pill.show(frame, self.pill.x, self.pill.y, self._surface_alpha)
             return
         x, y = self.pill_xy(*img.size)
-        self.pill.show(img, x, y, 255 * self.opacity)
+        self.pill.show(img, x, y, self._surface_alpha)
 
     def hit_index(self, x, y):
         v = x if self.layout == "horizontal" else y
@@ -385,7 +400,7 @@ class App:
         x1, y1 = self.pill_xy(*target.size)
         progress = ui.ease_out(elapsed/PILL_MORPH_MS)
         frame = views.pill_transition(source, target, self._pill_theme, progress)
-        self.pill.show(frame, round(x0+(x1-x0)*progress), round(y0+(y1-y0)*progress), 255*self.opacity)
+        self.pill.show(frame, round(x0+(x1-x0)*progress), round(y0+(y1-y0)*progress), self._surface_alpha)
         self.root.after(16, self._animate_pill_transition, transition, started)
 
     def pill_event(self, kind, x, y):
@@ -519,17 +534,25 @@ class App:
             live = tuple(event for event in self._coord_notices.values() if event.run.status == 'running')
 
             def read():
-                script = coordinator.find_script()
-                self.q.put(("coord_state", (script, coordinator.read_state(script, folders),
-                                             [(event, coordinator.check_notice(event)) for event in live])))
+                snapshot = self._coord_snapshot(coordinator.find_script(), folders)
+                self.q.put(("coord_state", (*snapshot, [(event, coordinator.check_notice(event)) for event in live])))
 
             threading.Thread(target=read, daemon=True).start()
         self.root.after(900, self._coord_tick)
 
-    def _set_coord_state(self, script, state):
+    @staticmethod
+    def _coord_snapshot(script, folders):
+        state = coordinator.read_state(script, folders)
+        return script, state, coord_install.rules_status(state.mode)
+
+    def _set_coord_state(self, script, state, rules):
+        changed = rules != self._coord_rules_status
+        self._coord_rules_status = rules
         self.coord_script = script
         self._coord_folder_state = state
         self._show_coord_state()
+        if changed and self.panel_open and self.coord_side and not self.reset_panel and not self.anim:
+            self.render_panel()
 
     def _receive_coord_notice(self, payload):
         notice = coordinator.decode_notice(payload)
@@ -610,9 +633,28 @@ class App:
             except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired):
                 error = ("No se pudo guardar el cambio. Revisá la instalación de la skill "
                          "y su configuración global.")
-            self.q.put(("coord_saved", (error, (script, coordinator.read_state(script, folders)))))
+            self.q.put(("coord_saved", (error, self._coord_snapshot(script, folders))))
 
         threading.Thread(target=save, daemon=True).start()
+
+    def _apply_coord_rules(self):
+        if self.coord_pending or not self._coord_rules_status or not self._coord_rules_status[0]:
+            return
+        self._coord_applying = self.coord_pending = True
+        self.render_panel()
+        mode = self.coord_state.mode
+        folders = tuple(self.cfg.get('coord_folders', ()))
+
+        def apply():
+            error = None
+            try:
+                coord_install.apply_rules(mode)
+            except (OSError, ValueError) as exc:
+                error = f'No se pudieron aplicar las reglas del Coordinador.\n{exc}'
+            snapshot = self._coord_snapshot(coordinator.find_script(), folders)
+            self.q.put(('coord_saved', (error, snapshot)))
+
+        threading.Thread(target=apply, daemon=True).start()
 
     EXPR_SLIDE_SECONDS = 0.24
 
@@ -723,7 +765,7 @@ class App:
         think = "; ".join(describe(i) for i in think_items) or none
         exe = "; ".join("%s · %s" % (coordinator.AGENTS.get(agent, agent),
                                      "; ".join(describe(i) for i in window(agent, 'execute')) or none)
-                        for agent in executors) or "no hubo corridas de ejecución"
+                        for agent in executors) or "no hubo ejecuciones"
         return "%s · %s" % (coordinator.AGENTS.get(thinker, thinker), think), exe, per_run
 
     def _show_coord_task(self, task_id):
@@ -751,7 +793,7 @@ class App:
             return contents
 
         title_field = field("Título", title, 0)
-        project = field("Proyecto de la corrida seleccionada", "", 2)
+        project = field("Proyecto de la ejecución seleccionada", "", 2)
         list_frame = ttk.Frame(body)
         list_frame.grid(row=4, column=0, sticky="ew", pady=(10, 2))
         think_text, exec_text, per_run = self._task_consumption(task)
@@ -859,7 +901,7 @@ class App:
             else:
                 origin_button.grid_remove()
             if run.agent == 'claude' and link:
-                feedback.set('Para usar el enlace de VS Code, abrí primero el proyecto de la corrida.')
+                feedback.set('Para usar el enlace de VS Code, abrí primero el proyecto de la tarea.')
             elif run.agent == 'antigravity' and not chat.session:
                 feedback.set(f'Vinculá el chat de Antigravity con coord chat {run.id} --sesion ID.')
             else:
@@ -906,8 +948,8 @@ class App:
         effort_box.grid(row=1, column=1, sticky="ew", padx=(12, 0))
         help_text = {
             "antigravity": "Elegí estas preferencias en el selector de Antigravity antes de enviar el encargo.",
-            "gemini-cli": "El modelo se aplica a futuras corridas. El razonamiento se ajusta desde Gemini CLI.",
-        }.get(agent, "Se aplica a las próximas corridas del Coordinador. Podés escribir el ID de otro modelo.")
+            "gemini-cli": "El modelo se aplica a futuras tareas. El razonamiento se ajusta desde Gemini CLI.",
+        }.get(agent, "Se aplica a las próximas tareas del Coordinador. Podés escribir el ID de otro modelo.")
         ttk.Label(body, text=help_text, wraplength=360, justify="left").grid(
             row=2, column=0, columnspan=2, sticky="w", pady=(10, 4))
         ttk.Label(body, textvariable=status, wraplength=360).grid(row=3, column=0, columnspan=2, sticky="w")
@@ -1088,7 +1130,7 @@ class App:
             role_vars.append(value)
         ttk.Label(body, text="Historial de proyectos (opcional)").grid(
             row=3, column=0, columnspan=2, sticky="w", pady=(16, 5))
-        ttk.Label(body, text="Las corridas en vivo aparecen solas. Para recuperar historial, agregá la "
+        ttk.Label(body, text="La actividad en vivo aparece automáticamente. Para recuperar el historial, agregá la "
                  "raíz del proyecto que contiene .coord. El plan sigue eligiendo dónde se trabaja.",
                  wraplength=420).grid(row=4, column=0, columnspan=2, sticky="w", pady=(0, 6))
         folders = tk.Listbox(body, width=58, height=5, exportselection=False)
@@ -1197,6 +1239,17 @@ class App:
             return "Configurar cuentas"
         if button == "coord:panel":
             return "Plegar Coordinador" if self.coord_side else "Abrir lateral del Coordinador"
+        if button == coord_views.APPLY:
+            if self.coord_pending:
+                return 'Guardando configuración del Coordinador…'
+            if self._coord_rules_status is None:
+                return 'Estado de la skill no disponible'
+            agents = self._coord_rules_status[0]
+            if not agents:
+                return 'No se detectaron agentes compatibles'
+            names = ', '.join(coordinator.AGENTS[agent] for agent in agents)
+            mode = coordinator.MODES[self.coord_state.mode]
+            return f'Instalar la skill y aplicar las reglas en modo {mode} · {names}'
         if button == coord_views.INSTALL:
             return "Abrir el asistente de instalación del Coordinador"
         if button == "coord:settings":
@@ -1204,7 +1257,7 @@ class App:
         if button == "coord:communication":
             return "Plegar comunicación" if self._comm_open else "Ver comunicación entre agentes"
         if button and button.startswith("coord:task:"):
-            return "Ver corridas, proyecto y chats de la tarea"
+            return "Ver ejecuciones, proyecto y chats de la tarea"
         if button and button.startswith("coord:profile:"):
             agent = button.rsplit(":", 1)[-1]
             return "Configurar modelo y razonamiento · " + coordinator.AGENTS[agent]
@@ -1390,7 +1443,7 @@ class App:
         theme = self.t
         if backdrop is not None:
             theme = dict(theme, panel_bg=ui.with_alpha(theme['panel_bg'], round(150+54*self.opacity)))
-        self._panel_alpha = 255 if backdrop is not None else 255*self.opacity
+        self._panel_alpha = 255 if backdrop is not None else self._surface_alpha
         if self.reset_panel:
             img, self.panel_hits, self.panel_m, controls = views.reset_panel(
                 self.resets, theme, self.panel_u, self.motion, account.get("name", "Codex") if account else None)
@@ -1405,9 +1458,13 @@ class App:
                 coord_pending=self.coord_pending, coord_button=True, controls=controls,
                 mode_selection=self._mode_position(), pending_mode=self._coord_saving_mode,
                 comm_reveal=self._comm_progress, comm_layout=self._comm_open or self._comm_slide is not None,
-                expr_position=self._expr_position(), fast_mode=self._fast_mode, fast_pending=self._fast_pending)
+                expr_position=self._expr_position(), fast_mode=self._fast_mode, fast_pending=self._fast_pending,
+                coord_rules=self._coord_rules_status, coord_applying=self._coord_applying)
         if backdrop is not None:
             img = views.with_backdrop(img, backdrop, self.panel_m, theme['panel_r'] * self.panel_u)
+        elif self.style != 'win11':
+            surface = Image.new('RGBA', img.size, theme['panel_bg'])
+            img = views.with_backdrop(img, surface, self.panel_m, theme['panel_r'] * self.panel_u)
         self._panel_controls = views.PanelControls(img, controls, theme, backdrop)
         self._panel_hot.clear()
         self.panel.set_image(self._panel_controls.normal)
@@ -1428,8 +1485,28 @@ class App:
                            if name in self._panel_controls.buttons}
         if self._comm_slide:
             self._paint_drawer()
+        if self._refresh_spin_at is not None and 'refresh' in self._panel_controls.buttons:
+            progress = min(1., (time.monotonic()-self._refresh_spin_at)*1000/REFRESH_SPIN_MS)
+            pos, tile = self._panel_controls.tile('refresh', self.hover_btn == 'refresh',
+                                                  self.press_amount if self.press_btn == 'refresh' else 0,
+                                                  rotation=360*ui.ease_out(progress))
+            self.panel.patch_image(pos, tile)
+            if progress >= 1:
+                self._refresh_spin_at = None
         if present and not self.anim:
             self.panel.update(x, y, self._panel_alpha)
+
+    def _spin_refresh(self):
+        if self.motion and self._refresh_spin_after is None:
+            self._refresh_spin_at = time.monotonic()
+            self._refresh_spin_frame()
+
+    def _refresh_spin_frame(self):
+        self._refresh_spin_after = None
+        if self.panel_open and self._refresh_spin_at is not None:
+            self._paint_panel_controls()
+            if self._refresh_spin_at is not None:
+                self._refresh_spin_after = self.root.after(16, self._refresh_spin_frame)
 
     def panel_xy(self, w, h, m):
         sw, sh = self.screen()
@@ -1480,6 +1557,10 @@ class App:
         if self._press_after is not None:
             self.root.after_cancel(self._press_after)
             self._press_after = None
+        self._refresh_spin_at = None
+        if self._refresh_spin_after is not None:
+            self.root.after_cancel(self._refresh_spin_after)
+            self._refresh_spin_after = None
         if instant or not self.panel.visible:
             self.panel.hide()
             self._backdrop = None
@@ -1553,7 +1634,7 @@ class App:
         if kind == 'down':
             self._hide_panel_tip()
             self._press_origin = origin
-            if btn is not None:
+            if btn is not None and btn != 'close':
                 self._button_feedback(btn, 1.0)
         elif kind in ('up', 'cancel'):
             if self.press_btn is not None:
@@ -1576,7 +1657,7 @@ class App:
             if origin != self._press_origin:
                 return
             if btn == "close":
-                self.close_panel()
+                self.close_panel(instant=True)
             elif btn == "back":
                 self.close_panel(instant=True)
                 self.reset_panel = False
@@ -1585,7 +1666,10 @@ class App:
             elif account is not None:
                 self._toggle_resets(account)
             elif btn == "refresh":
+                self._spin_refresh()
                 self.refresh()
+            elif btn == coord_views.APPLY:
+                self._apply_coord_rules()
             elif btn == views.FAST_TOGGLE:
                 self._toggle_fast()
             elif btn == "settings":
@@ -1621,6 +1705,13 @@ class App:
         if self._press_after is not None:
             self.root.after_cancel(self._press_after)
         self.press_btn = btn
+        if not self.motion:
+            self.press_amount = target
+            if not self.anim:
+                self._paint_panel_controls()
+            if target == 0:
+                self.press_btn = None
+            return
         if target == 1.0:
             self.press_amount = max(self.press_amount, .65)
         start, t0 = self.press_amount, time.monotonic()
@@ -1663,9 +1754,10 @@ class App:
              ("item", "reset_panel", "Resets otorgados (Codex)", False),
              ("sep",),
              ("sub", "Estilo", styles), ("sub", "Disposición", layouts),
-             ("sub", "Tamaño", sizes), ("sub", "Opacidad", ops),
-             ("sub", "Desenfoque del panel (Windows 11)", blurs),
-             ("item", "dock", "Anclar a la barra de tareas", self.dock),
+             ("sub", "Tamaño", sizes)]
+        if self.style == 'win11':
+            e += [("sub", "Opacidad", ops), ("sub", "Desenfoque del panel (Windows 11)", blurs)]
+        e += [("item", "dock", "Anclar a la barra de tareas", self.dock),
              ("item", "bubble", "Mostrar píldora", self.show_bubble),
              ("item", "pill_coordinator", "Mostrar Coordinador", self.show_pill_coordinator),
              ("item", "reset_total", "Mostrar contador general de resets en la píldora", self.show_reset_total),

@@ -1,5 +1,8 @@
 """Instalación local del paquete Coordinador incluido con Límites IA."""
+import glob
 import json
+import os
+import re
 import shutil
 import sys
 import tkinter as tk
@@ -9,11 +12,57 @@ from tkinter import ttk
 
 from PIL import Image, ImageTk
 
-from . import coordinator
+from . import coord_rules, coordinator
 
 ROOT = Path(__file__).resolve().parent.parent
 BUNDLE = ROOT / 'skill' / 'coordinador'
 PREVIEW = ROOT / 'docs' / 'coordinador-demo.png'
+
+
+def _expand(value):
+    value = re.sub(r'\$\{(\w+)(?::-([^}]*))?\}',
+                   lambda match: os.environ.get(match[1]) or match[2] or '', value)
+    return os.path.expanduser(value)
+
+
+def _has_skill(agent):
+    folder = coordinator.skill_dir(agent)
+    return (folder / 'SKILL.md').is_file() and (folder / 'scripts' / 'coord.py').is_file()
+
+
+def _detected(spec):
+    for candidate in spec.get('detect', ()):
+        executable = _expand(candidate)
+        if '*' in executable:
+            if any(Path(path).is_file() for path in glob.iglob(executable)):
+                return True
+        elif shutil.which(executable):
+            return True
+    return False
+
+
+def _targets():
+    registry = json.loads((BUNDLE / 'config' / 'agents.json').read_text(encoding='utf-8-sig'))
+    return {agent: spec for agent, spec in registry.items() if agent in coordinator.AGENTS
+            and spec.get('rules_file') and (_has_skill(agent) or _detected(spec))}
+
+
+def rules_status(mode):
+    try:
+        targets = _targets()
+        applied = tuple(agent for agent, spec in targets.items() if _has_skill(agent)
+                        and coord_rules.has_mode(Path(_expand(spec['rules_file'])), mode))
+        return tuple(targets), applied
+    except (OSError, ValueError):
+        return None
+
+
+def apply_rules(mode):
+    targets = _targets()
+    if not targets:
+        raise ValueError('No se encontraron agentes compatibles.')
+    install(targets)
+    coord_rules.apply_mode(mode, targets, targets.__getitem__, _expand, coordinator.config_file())
 
 
 def configured_copy(folder, agent):
@@ -88,8 +137,7 @@ class InstallDialog(tk.Toplevel):
         targets.pack(fill='x', pady=(4, 8))
         self.selected = {}
         for index, (agent, agent_label) in enumerate(coordinator.AGENTS.items()):
-            folder = coordinator.skill_dir(agent)
-            exists = (folder / 'SKILL.md').is_file() and (folder / 'scripts' / 'coord.py').is_file()
+            exists = _has_skill(agent)
             value = self.selected[agent] = tk.BooleanVar(self, not exists and agent in app.coord_state.pair)
             title = f'{agent_label} · instalada' if exists else agent_label
             checkbox = ttk.Checkbutton(targets, text=title, variable=value,

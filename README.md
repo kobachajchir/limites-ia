@@ -1,10 +1,10 @@
 # Límites IA
 
-**Límites IA** es un widget para **Windows 11** que reúne los límites de uso de Codex, Claude y Google Antigravity. Consultá cuánto uso queda y cuándo se renueva desde la barra de tareas o desde un control flotante en el escritorio. Está desarrollado en Python y Pillow.
+**Límites IA** es un widget de escritorio para **Windows 11** que reúne los límites de uso de **Codex, Claude y Google Antigravity**. Muestra la cuota disponible, la hora del próximo reinicio y la actividad del Coordinador desde la barra de tareas o un control flotante.
 
-![Panel con datos de demostración](docs/panel-demo.png)
+[Instalación](#instalación) · [Uso y personalización](#uso-y-personalización) · [Coordinador](#coordinador) · [Historial de cambios](CHANGELOG.md)
 
-**Versión 3.6.1.** Proyecto independiente, sin afiliación con OpenAI, Anthropic o Google.
+![Panel de Límites IA con cuotas y horarios de reinicio de demostración](docs/panel-demo.png)
 
 ## Funciones principales
 
@@ -12,44 +12,42 @@
 - **Claude.** Límites exactos cuando hay datos disponibles, con una estimación calibrada cuando corresponde.
 - **Google Antigravity.** Límites por grupo de modelos Gemini y Claude/GPT, según los datos disponibles en el servidor local.
 - **Píldora y panel.** Porcentaje disponible, cuenta regresiva y hora local del próximo reinicio. El control flotante se puede contraer en un círculo compacto con las cuentas dispuestas en anillo.
-- **Personalización.** Temas Windows 11, claro y oscuro, con tamaño, opacidad, disposición y desenfoque ajustables.
-- **Coordinador.** Panel lateral para elegir roles y seguir corridas. Su acceso en la píldora se puede ocultar desde el menú.
+- **Personalización.** Temas Claro y Oscuro opacos y un tema Windows 11 con transparencia y desenfoque ajustables. El tamaño y la disposición se configuran desde la bandeja.
+- **Coordinador.** Panel lateral para elegir roles, seguir la actividad y aplicar las reglas de la skill a los agentes detectados. Su acceso en la píldora se puede ocultar desde el menú.
 - **MCP opcional.** Los agentes conectados pueden consultar los límites desde su cliente.
 
-## Requisitos e instalación
+## Instalación
 
-Probado con Windows 11 25H2 (build 26200.9974), Python **3.13.2 x64** y Pillow **13.0.0**. Otras versiones no están certificadas. No uses el Python 3.7 del PATH.
+Necesitás **Windows 11**, **Git** y **Python 3.13 de 64 bits**. El paso de dependencias instala Pillow desde `requirements.txt`.
+
+### Instalación por usuario
 
 ```powershell
 git clone https://github.com/kobachajchir/limites-ia.git
 cd limites-ia
 py -3.13 -m pip install -r requirements.txt
+.\instalar.ps1
+```
+
+El instalador copia el widget a `%LOCALAPPDATA%\LimitesIA` y crea un acceso directo en el menú Inicio. Podés usar `-Inicio` para abrirlo al iniciar Windows y `-Conectar` para configurar las integraciones. Si el lanzador de Python no encuentra 3.13, usá la ruta completa de `python.exe` para instalar las dependencias y pasala al instalador con `-Python`.
+
+### Ejecución directa e instalación portable
+
+Después de instalar las dependencias, podés ejecutar el widget desde la carpeta del repositorio.
+
+```powershell
 py -3.13 .\LimitesIA.pyw
 ```
 
-Si el launcher no encuentra 3.13, usá la ruta completa de `Python313\python.exe`. En algunas instalaciones `py -3` selecciona otro Python.
-
-Instalación por usuario, con acceso directo en Inicio:
+Para usar la instalación portable, recomendada si usás las versiones de Claude o Codex de Microsoft Store, guardá el repositorio fuera de `AppData` y creá una subcarpeta `datos`. `crear-accesos.ps1` crea los accesos del menú Inicio y del arranque de Windows. Usá `-SinInicio` si querés solamente el acceso del menú Inicio.
 
 ```powershell
-.\instalar.ps1
-# Opcional: conectar los agentes o iniciar con Windows
-.\instalar.ps1 -Conectar -Inicio
+.\crear-accesos.ps1
 ```
 
-**Instalación portable (recomendada si usás apps de la Tienda como Claude o Codex).** Cloná o copiá la
-carpeta fuera de `AppData`, por ejemplo `D:\Coordinador y Limites AI`, creá una subcarpeta `datos` y ejecutá:
+La carpeta `datos` guarda la configuración, el estado y la calibración. También podés indicar una ubicación con `LIMITES_IA_DATA`. Para configurar el MCP y la barra de estado de Claude, consultá [Datos, conexiones y privacidad](#datos-conexiones-y-privacidad).
 
-```powershell
-.\crear-accesos.ps1            # menú Inicio + abrir al iniciar Windows
-py -3.13 .\conectar.py         # MCP en Claude Code, Codex y Antigravity + barra de estado de Claude
-```
-
-Si existe `datos` junto al programa, la configuración, el estado y la calibración se guardan ahí y no en
-`%APPDATA%`. También podés elegir otra carpeta con la variable `LIMITES_IA_DATA`. Así el widget, el
-arranque de Windows y los agentes leen siempre los mismos archivos, estén o no dentro de una app empaquetada.
-
-El instalador copia el código a `%LOCALAPPDATA%\LimitesIA`. No requiere administrador. Desde aplicaciones empaquetadas, Windows puede redirigir esa ruta a `Packages\<aplicación>\LocalCache\Local\LimitesIA`; elegí una única instalación y no borres tu configuración. El lanzador reconoce ese caso y reutiliza la configuración existente de `LocalCache\Roaming`, conservando la ruta normal de las dependencias de Python.
+Las aplicaciones empaquetadas de Windows pueden redirigir la instalación por usuario a `Packages\<aplicación>\LocalCache\Local\LimitesIA`. El lanzador reutiliza la configuración existente de `LocalCache\Roaming` cuando detecta esa instalación.
 
 ## Uso y personalización
 
@@ -65,19 +63,21 @@ En el menú de clic derecho, **Mostrar Coordinador** controla si aparece el acce
 
 ### Apariencia del panel
 
-**Desenfoque del panel (Windows 11)** permite elegir Desactivado, Suave (18 px), Medio (36 px, predeterminado) o Intenso (64 px). El panel compone una instantánea desenfocada del fondo en RAM. Con desenfoque, la opción Opacidad cambia el tinte del panel y el texto mantiene su contraste. Los temas Claro y Oscuro conservan su opacidad normal.
+**Desenfoque del panel (Windows 11)** permite elegir Desactivado, Suave (18 px), Medio (36 px, predeterminado) o Intenso (64 px). El panel compone una instantánea desenfocada del fondo en RAM. Con desenfoque, la opción Opacidad cambia el tinte del panel y el texto mantiene su contraste. En los temas **Claro** y **Oscuro**, las superficies son opacas.
 
-Los botones responden al presionar y vuelven a su estado normal en 120 ms. El panel usa fade y desplazamiento de 190 ms. Si Windows desactiva las animaciones de interfaz, conserva el fade y la respuesta de color sin desplazamiento ni contracción.
+El panel aparece con una transición breve y los botones responden al presionarlos. Al pulsar **Cerrar**, el panel se cierra de inmediato. El widget respeta la configuración de animaciones de Windows.
 
-Dejá el mouse sobre un botón para ver su acción y su estado. Usá la flecha del encabezado para abrir o plegar el lateral del Coordinador. El rayo cambia la preferencia predeterminada de modo Fast en Codex. La onda dorada aparece al activar Fast o abrir el panel con el modo activo.
+Dejá el mouse sobre un botón para ver su acción y su estado. Al actualizar los límites desde el encabezado, el icono gira una vez. Usá la flecha para abrir o plegar el lateral del Coordinador. El rayo cambia la preferencia predeterminada de modo Fast en Codex. La onda dorada aparece al activar Fast o abrir el panel con el modo activo.
 
 La hora corresponde a la zona horaria local de Windows, en formato 24 h. Ejemplo: `2h 00m · 20:30`; un reinicio futuro muestra `3d 0h · 01/12 18:30`. Cuando el proveedor no informa un reinicio, se mantiene `sin uso` o `7 d móvil`: no se inventa una hora.
 
 ## Coordinador
 
+La flecha a la izquierda del título **Límites IA** abre el lateral del Coordinador. Al pie del lateral, **Aplicar** instala la skill donde haga falta y sincroniza las reglas globales de los agentes detectados con el modo elegido. Una vez aplicada a todos, queda visible el estado con el número de agentes. Abrí una sesión nueva en cada agente para que lea la regla actualizada.
+
 La sección junto a los anillos muestra dos logos del mismo tamaño visible. El **pensador va arriba y delante** y el **ejecutor abajo y detrás**. La separación deja ver el fondo en el tema transparente y usa el color del tema en claro y oscuro. En reposo, ambos logos usan el color del modo: amarillo para **A pedido**, verde para **Activado** y rojo para **Desactivado** o sin disponibilidad. Durante una corrida, el halo se desplaza del pensador en celeste hacia el ejecutor en azul. Con movimiento reducido, ambos colores quedan fijos.
 
-Hacé clic en los logos superpuestos o en la flecha del encabezado para abrir el panel lateral. En **Roles y carpetas…**, elegí los valores predeterminados de quién piensa y quién ejecuta. Las corridas en vivo llegan solas desde la skill. Para recuperar corridas anteriores, agregá la raíz de cada proyecto que contiene `.coord`. El plan y la orden de la skill siguen eligiendo el directorio de trabajo.
+Los logos superpuestos de la píldora también abren el lateral. En **Roles y carpetas…**, elegí qué agente planifica y cuál ejecuta. La actividad en vivo aparece automáticamente. Para recuperar el historial, agregá la raíz de cada proyecto que contiene `.coord`.
 
 Hacé clic en **Piensa** o **Ejecuta** para elegir el modelo y el nivel de razonamiento del agente que aparece en ese rol. **Predeterminado del agente** conserva las preferencias normales de su CLI. Codex usa el catálogo de modelos que guarda su cliente para la cuenta activa. Claude Code admite sus alias y también permite escribir un ID. Para el traspaso manual a Antigravity, elegí las preferencias guardadas en el selector del IDE antes de enviar el encargo. Gemini CLI permite elegir el modelo y su nivel se configura en ese cliente.
 
@@ -219,5 +219,7 @@ Los callbacks Win32 y `WH_MOUSE_LL` pertenecen al hilo `UIThread`. El hilo princ
 El bug del cierre y su reproducción están documentados en [docs/TESTING.md](docs/TESTING.md). Los cambios de cada versión están en [CHANGELOG.md](CHANGELOG.md). Se usa versionado semántico para el programa; la versión del esquema de configuración se mantiene separada.
 
 ## Licencia y contribuciones
+
+Límites IA es un proyecto independiente para Windows, sin afiliación con OpenAI, Anthropic o Google.
 
 Código bajo [MIT](LICENSE). Las marcas e imágenes de terceros conservan sus derechos: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Para reportar un fallo, indicá Windows, Python, Pillow, versión del proveedor, pasos y si el dato era en vivo o almacenado. Quitá identificadores de cuenta, tokens y rutas personales de las evidencias.

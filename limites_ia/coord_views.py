@@ -242,11 +242,12 @@ SIDE_WIDTH = 250
 COMM_HEADER = 'coord:communication'
 COMM_BODY = 'coord:communication-body'
 MODE_STRIP = 'coord:mode-strip'
+APPLY = 'coord:apply'
 MODE_ORDER = tuple(coord.MODES)
 MODE_HELP = {
     'auto': ('Se coordina sólo cuando pedís', 'trabajar con otro agente.'),
     'on': ('Lee la skill al empezar tareas de varios', 'pasos. Las tareas simples quedan acá.'),
-    'off': ('Cada agente trabaja por su cuenta.', 'Las corridas en curso pueden terminar.'),
+    'off': ('Cada agente trabaja por su cuenta.', 'Las tareas en curso pueden terminar.'),
 }
 
 
@@ -255,7 +256,7 @@ def communication_layout(state, expanded, stats=None):
         stats = coord.communication(state)
     header = max(333+52+18, 324+52+18+max(0, min(len(state.tasks), 3)-1)*35)
     body_height = 70+25*len(stats[2]) if stats[2] else 53
-    height = header+38+(6+body_height if expanded else 0)
+    height = header+78+(6+body_height if expanded else 0)
     return header, body_height, height
 
 
@@ -339,7 +340,7 @@ def _comm_body(c, box, _hover, _amount, *, u, t, stats, initial, reveal=None):
     count, words, agents = stats
     if not agents:
         c.text(x, y, 'Todavía no hay datos de intercambio.', 9.5*u, 'semibold', fill=color)
-        c.text(x, y+17*u, 'Las corridas nuevas aparecen acá.', 9.3*u, fill=muted)
+        c.text(x, y+17*u, 'La actividad nueva aparece acá.', 9.3*u, fill=muted)
         return
     summary = f'{_usage_number(count)} mensajes · {_usage_number(words)} palabras'
     c.text(x, y, summary, 10*u, 'semibold', fill=color)
@@ -352,8 +353,8 @@ def _comm_body(c, box, _hover, _amount, *, u, t, stats, initial, reveal=None):
         c.text(x, baseline, c.fit(name, 9.4*u, 'semibold', space), 9.4*u,
                'semibold', fill=color)
         c.text(right, baseline, detail, 9.4*u, 'semibold', fill=color, anchor='rm')
-        c.text(x, baseline+11*u, f'{_usage_number(tokens)} tokens de corrida' if tokens is not None
-               else 'Tokens de corrida no informados', 8.2*u, fill=muted)
+        c.text(x, baseline+11*u, f'{_usage_number(tokens)} tokens registrados' if tokens is not None
+               else 'Tokens no informados', 8.2*u, fill=muted)
     c.text(x, y2-11*u, 'Tokens incluyen contexto y trabajo.', 8.4*u, fill=muted)
 
 
@@ -392,7 +393,8 @@ def _install_overlay(c, t, u, bounds, hits, controls, hover, press, amount):
 
 
 def sidebar(c, t, u, x, y, h, state, hover, press, amount, hits, pending, controls=None,
-            selection=None, pending_mode=None, comm_reveal=0, comm_layout=False, expr_position=None):
+            selection=None, pending_mode=None, comm_reveal=0, comm_layout=False, expr_position=None,
+            rules_status=None, applying=False):
     from .views import solid
     x1, x2 = x+16*u, x+(SIDE_WIDTH-16)*u
     bg = t['panel_bg']
@@ -403,7 +405,7 @@ def sidebar(c, t, u, x, y, h, state, hover, press, amount, hits, pending, contro
     c.text(x1, y+21*u, 'Coordinador', 15*u, 'semibold')
     availability = ('Skill no instalada' if not state.installed else 'Guardando…' if pending else
                     'Configuración no disponible' if state.error else
-                    'En curso' if state.active else 'Sin corridas')
+                    'En curso' if state.active else 'Sin actividad')
     c.text(x2, y+22*u, availability, 10*u, 'semibold',
            fill=state_colors(state, t['light'])[0], anchor='rm')
     card = solid(bg, t['card'])
@@ -482,9 +484,11 @@ def sidebar(c, t, u, x, y, h, state, hover, press, amount, hits, pending, contro
     detail = coord_expression.LEVEL_DETAIL[level]
     c.text(left, y+176*u, c.fit(detail, 8.6*u, 'regular', right-left), 8.6*u, fill=muted)
 
-    def button(key, label, bx, by, width):
+    def button(key, label, bx, by, width, *, available=None):
         box = bx, by, bx+width, by+26*u
-        enabled = not pending and (state.installed or key == 'coord:settings')
+        if available is None:
+            available = state.installed or key == 'coord:settings'
+        enabled = not pending and available
         draw = partial(_side_button, u=u, t=t, accent=accent, label=label, enabled=enabled)
         if controls is None:
             draw(c, box, key == hover, amount if key == press else 0)
@@ -527,7 +531,7 @@ def sidebar(c, t, u, x, y, h, state, hover, press, amount, hits, pending, contro
     activity = f'Tareas · {active_tasks} en curso' if active_tasks else 'Tareas recientes'
     c.text(x1, y+341*u, activity, 11*u, 'semibold', fill=accent if state.active else t['text'])
     if not state.tasks:
-        c.text(x1, y+364*u, 'No hay corridas en curso.', 10*u, fill=muted)
+        c.text(x1, y+364*u, 'Todavía no hay actividad.', 10*u, fill=muted)
         if not state.folders:
             c.text(x1, y+380*u, 'Agregá carpetas para ver su historial.', 9.5*u, fill=muted)
     for i, task in enumerate(state.tasks[:3]):
@@ -555,6 +559,20 @@ def sidebar(c, t, u, x, y, h, state, hover, press, amount, hits, pending, contro
         controls[COMM_HEADER] = (header, draw_header)
         if comm_layout:
             controls[COMM_BODY] = (body, draw_body)
+
+    targets, applied = rules_status or ((), ())
+    if not applied:
+        label = 'No aplicada'
+    elif len(applied) < len(targets):
+        label = f'Aplicada a {len(applied)} de {len(targets)} agentes'
+    else:
+        count = len(applied)
+        label = f"Aplicada a {count} {'agente' if count == 1 else 'agentes'}"
+    foot = y+h-40*u
+    c.text(x1, foot+6*u, 'Skill Coordinador', 9.5*u, 'semibold', fill=t['text'])
+    c.text(x1, foot+20*u, label, 9.5*u, fill=muted)
+    if applying or not applied or len(applied) < len(targets):
+        button(APPLY, 'Aplicando…' if applying else 'Aplicar', x2-72*u, foot, 72*u, available=bool(targets))
 
 
 def _task_row(c, box, hovered, pressed, *, u, t, accent, task):

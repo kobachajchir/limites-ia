@@ -37,6 +37,14 @@ def _read(path):
         return None
 
 
+def has_mode(path, mode):
+    original = _read(path)
+    if not original:
+        return False
+    block = BLOCK.search(original.decode('utf-8-sig'))
+    return bool(block and block.group().splitlines() == [START, *RULES[mode].splitlines(), END])
+
+
 def _rule_bytes(original, mode, frontmatter):
     text = (original or b"").decode("utf-8-sig")
     eol = "\r\n" if "\r\n" in text else "\n"
