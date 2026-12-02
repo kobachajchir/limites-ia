@@ -152,6 +152,34 @@ class Canvas:
             sp = [(self.s(x), self.s(y)) for x, y in pts]
             self.d.polygon(sp, fill=color)
             self.d.line(sp + [sp[0]], fill=color, width=int(self.s(max(1.0, size * 0.12))), joint="curve")
+        elif kind == 'gemini_cli':
+            points = ((0, -1), (.30, -.30), (1, 0), (.30, .30),
+                      (0, 1), (-.30, .30), (-1, 0), (-.30, -.30))
+            self.d.polygon([(self.s(cx+x*s), self.s(cy+y*s)) for x, y in points], fill=color)
+        elif kind == 'copilot':
+            self.rrect(cx-.92*s, cy-.54*s, cx+.92*s, cy+.48*s, .25*s, fill=color)
+            self.rrect(cx-.60*s, cy+.18*s, cx+.60*s, cy+.79*s, .20*s, fill=color)
+            opening = bg or (0, 0, 0, 0)
+            self.circle(cx-.35*s, cy-.10*s, .21*s, fill=opening)
+            self.circle(cx+.35*s, cy-.10*s, .21*s, fill=opening)
+        elif kind == 'deepseek':
+            hull = ((-.95, -.03), (-.65, -.31), (-.14, -.34), (.23, -.22),
+                    (.56, -.29), (.96, -.67), (.87, -.15), (.40, .39),
+                    (.04, .58), (-.48, .56), (-.81, .32))
+            self.d.polygon([(self.s(cx+x*s), self.s(cy+y*s)) for x, y in hull], fill=color)
+            self.circle(cx-.60*s, cy-.04*s, .11*s, fill=bg or (0, 0, 0, 0))
+        elif kind == 'grok':
+            stroke = max(1, round(self.s(.24*s)))
+            self.d.arc(self.box(cx-.75*s, cy-.75*s, cx+.75*s, cy+.75*s), 39, 301, fill=color, width=stroke)
+            self.d.line(((self.s(cx-.66*s), self.s(cy+.88*s)),
+                         (self.s(cx+.86*s), self.s(cy-.86*s))), fill=color, width=stroke)
+        elif kind == 'openrouter':
+            stroke = max(1, round(self.s(.23*s)))
+            for path in (((-.94, 0), (-.32, 0), (.31, -.57), (.84, -.57)),
+                         ((-.32, 0), (.31, .57), (.84, .57)),
+                         ((.56, -.83), (.84, -.57), (.56, -.31)),
+                         ((.56, .31), (.84, .57), (.56, .83))):
+                self.d.line([(self.s(cx+x*s), self.s(cy+y*s)) for x, y in path], fill=color, width=stroke)
         else:
             self.circle(cx, cy, s * 0.7, fill=color)
 
@@ -209,7 +237,7 @@ def load_logo(name):
 def kind_of(account):
     t = account.get("type", "")
     return "codex" if t.startswith("codex") else "claude" if t.startswith("claude") else (
-        "antigravity" if t == "antigravity" else "manual")
+        t if t in ('antigravity', 'gemini_cli', 'copilot', 'deepseek', 'grok', 'openrouter') else 'manual')
 
 
 # ============================================================== Win32

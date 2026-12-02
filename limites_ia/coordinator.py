@@ -11,6 +11,8 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import cached_property
 from pathlib import Path
+
+from skill.coordinador.scripts import limites_ia_archive as coord_archive
 from . import coord_chat, coord_expression, coord_models, coord_signal
 
 AGENTS = {'claude': 'Claude Code', 'codex': 'Codex', 'antigravity': 'Antigravity',
@@ -330,6 +332,14 @@ def config_file():
     return home / 'config.json'
 
 
+def archive_directory():
+    return coord_archive.location(_read(config_file()))
+
+
+def save_archive(folder):
+    coord_archive.set_location(config_file(), folder)
+
+
 def read_state(script, folders, config_path=None, process_alive=_process_alive):
     config_path = config_path or config_file()
     config = _read(config_path)
@@ -340,11 +350,17 @@ def read_state(script, folders, config_path=None, process_alive=_process_alive):
     profiles = tuple((agent, coord_models.preference(agent, agent_config.get(agent))) for agent in AGENTS
                      if isinstance(agent_config, dict) and agent in agent_config)
     runs = []
-    for folder in folders:
-        project = Path(folder)
+    archives = coord_archive.archives(config)
+    roots = [Path(folder) / '.coord' for folder in folders]
+    for archive in archives:
+        try:
+            roots.extend(path for path in archive.iterdir() if path.is_dir())
+        except OSError:
+            continue
+    for root in dict.fromkeys(roots):
         try:
             metadata = []
-            for path in (project / '.coord').glob('*/meta.json'):
+            for path in root.glob('*/meta.json'):
                 try:
                     metadata.append((path.stat().st_mtime, path))
                 except OSError:
@@ -376,7 +392,8 @@ def read_state(script, folders, config_path=None, process_alive=_process_alive):
                     submitted_status = status
                 counts = _exchange(coord_signal.exchange_counts(dict(meta, status=submitted_status), report))
                 chat = coord_chat.from_metadata(meta)
-                run = Run(path.parent.name, agent, role, status, project.name, counts, chat, *_relation(meta))
+                project = Path(chat.cwd).name if chat.cwd else (root.parent.name if root.name == '.coord' else root.name)
+                run = Run(path.parent.name, agent, role, status, project, counts, chat, *_relation(meta))
                 runs.append((changed, replace(run, started=_stamp(meta.get('started')),
                                               ended=_stamp(meta.get('ended')))))
         except OSError:
@@ -388,7 +405,7 @@ def read_state(script, folders, config_path=None, process_alive=_process_alive):
 
     return State(bool(script), known(mode, MODES, 'auto'),
                  known(thinker, AGENTS, 'claude'), known(executor, AGENTS, 'codex'),
-                 len(folders), tuple(ordered[:3]), sum(run.status == 'running' for run in ordered),
+                 len(folders)+len(archives), tuple(ordered[:3]), sum(run.status == 'running' for run in ordered),
                  config_error, frozenset(run.id for run in ordered if run.status == 'running'), tuple(ordered), profiles,
                  coord_expression.level_of(config), coord_expression.profile_of(config),
                  tuple(coord_expression.choices(config)))

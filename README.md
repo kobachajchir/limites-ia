@@ -1,6 +1,6 @@
 # Límites IA
 
-**Límites IA** es un widget de escritorio para **Windows 11** que reúne los límites de uso de **Codex, Claude y Google Antigravity**. Muestra la cuota disponible, la hora del próximo reinicio y la actividad del Coordinador desde la barra de tareas o un control flotante.
+**Límites IA** es un widget de escritorio para **Windows 11** que reúne el uso y las cuotas de asistentes de IA como **Codex, Claude y Google Antigravity**, además de saldos de API. Muestra los datos disponibles y la actividad del Coordinador desde la barra de tareas o un control flotante.
 
 [Instalación](#instalación) · [Uso y personalización](#uso-y-personalización) · [Coordinador](#coordinador) · [Historial de cambios](CHANGELOG.md)
 
@@ -11,6 +11,11 @@
 - **Codex.** Ventanas de 5 horas y semanal por workspace, saldo y vencimiento de los resets otorgados y acceso a la preferencia de modo Fast.
 - **Claude.** Límites exactos cuando hay datos disponibles, con una estimación calibrada cuando corresponde.
 - **Google Antigravity.** Límites por grupo de modelos Gemini y Claude/GPT, según los datos disponibles en el servidor local.
+- **GitHub Copilot.** Detección de Copilot CLI y cuotas que informe su sesión autenticada.
+- **Gemini CLI.** Detección automática y tokens registrados en este equipo durante las últimas 24 horas y los últimos 7 días.
+- **DeepSeek API.** Saldo por moneda y disponibilidad de la API.
+- **Grok (xAI).** Crédito prepago del equipo en la API de administración.
+- **OpenRouter.** Presupuesto disponible de la clave y gasto mensual.
 - **Píldora y panel.** Porcentaje disponible, cuenta regresiva y hora local del próximo reinicio. El control flotante se puede contraer en un círculo compacto con las cuentas dispuestas en anillo.
 - **Personalización.** Temas Claro y Oscuro opacos y un tema Windows 11 con transparencia y desenfoque ajustables. El tamaño y la disposición se configuran desde la bandeja.
 - **Coordinador.** Panel lateral para elegir roles, seguir la actividad y aplicar las reglas de la skill a los agentes detectados. Su acceso en la píldora se puede ocultar desde el menú.
@@ -53,6 +58,32 @@ Las aplicaciones empaquetadas de Windows pueden redirigir la instalación por us
 
 Hacé clic en una burbuja de cuenta o en el icono de la bandeja para abrir el panel. Con clic derecho podés configurar las cuentas, el tamaño, el estilo, la opacidad y el anclaje.
 
+En **Mostrar en la barra**, marcá los proveedores que querés ver en la píldora. El panel de límites sigue mostrando las cuentas configuradas y los proveedores detectados.
+
+Si falla una consulta, el icono del proveedor muestra un **!** rojo abajo a la derecha y su tarjeta se tiñe de rojo. El motivo aparece en la tarjeta y al pasar el mouse por su burbuja. Cuando hay más tarjetas de las que entran en pantalla, usá las flechas al pie del panel para pasar de página.
+
+- **Diagnóstico.** Hacé clic en el estado de una tarjeta o en la burbuja con **!**. El detalle indica la fuente y la hora de cada lectura. **Reintentar** consulta esa cuenta y mantiene el último valor disponible con su fecha.
+- **Avisos.** Desde el detalle podés activar avisos de Windows por cuota baja o renovación. Elegí el porcentaje restante por ventana. El umbral inicial es 15 %.
+- **Historial.** Elegí 24 horas, 7 días o 30 días. Usá **Siguiente serie** para recorrer las ventanas, los saldos y las unidades disponibles. Los cortes indican períodos sin lecturas.
+- **Ordenar píldora…** Desde el menú de bandeja podés fijar y ordenar cuentas individuales. **Mostrar en la barra** controla la visibilidad de cada proveedor.
+
+### Conectar Claude
+
+- **Claude Desktop.** El widget toma la última muestra del historial local de uso. Si la tarjeta ofrece **Ver uso**, abrí el indicador de uso debajo del cuadro de mensaje en la pestaña **Code** de Claude Desktop. Límites IA recoge las nuevas muestras automáticamente. El historial puede informar un porcentaje sin la hora de reinicio. [Uso en Claude Desktop](https://code.claude.com/docs/en/desktop#check-usage)
+- **Claude Code en terminal.** Si hace falta, la tarjeta ofrece **Iniciar sesión** o **Conectar**. El inicio de sesión abre el flujo de Claude Code para ese perfil. El widget vuelve a leer cuando termina y recibe los porcentajes cuando la barra de estado publica una nueva observación. Claude Code entrega estos datos cuando el plan y la sesión los incluyen. [Barra de estado de Claude Code](https://code.claude.com/docs/en/statusline#rate-limit-usage)
+
+### Saldos y presupuestos de API
+
+Guardá las credenciales en las variables de entorno de tu usuario de Windows. Límites IA detecta los proveedores al actualizar y consulta los datos de las cuentas de API.
+
+| Proveedor | Variables | Datos |
+|---|---|---|
+| DeepSeek | `DEEPSEEK_API_KEY` | Saldo por moneda y disponibilidad de la API |
+| Grok (xAI) | `XAI_MANAGEMENT_KEY` y `XAI_TEAM_ID` | Crédito prepago del equipo |
+| OpenRouter | `OPENROUTER_API_KEY` | Presupuesto disponible de la clave y gasto mensual |
+
+Si solo está configurada `XAI_API_KEY`, aparece la integración de Grok con las indicaciones para conectar su lectura de facturación. Las consultas de los tres proveedores son de solo lectura.
+
 ### Píldora flotante y modo compacto
 
 Arrastrá la píldora fuera de la barra de tareas para dejarla flotando. En el escritorio toma el color de fondo de las tarjetas del tema activo. Para volver a anclarla, arrastrala sobre la barra y soltala cuando aparezca **Anclar**.
@@ -67,7 +98,7 @@ En el menú de clic derecho, **Mostrar Coordinador** controla si aparece el acce
 
 El panel aparece con una transición breve y los botones responden al presionarlos. Al pulsar **Cerrar**, el panel se cierra de inmediato. El widget respeta la configuración de animaciones de Windows.
 
-Dejá el mouse sobre un botón para ver su acción y su estado. Al actualizar los límites desde el encabezado, el icono gira una vez. Usá la flecha para abrir o plegar el lateral del Coordinador. El rayo cambia la preferencia predeterminada de modo Fast en Codex. La onda dorada aparece al activar Fast o abrir el panel con el modo activo.
+Dejá el mouse sobre un botón para ver su acción y su estado. **Actualizar** gira una vez. El engranaje gira brevemente al abrir la configuración. La flecha expande o pliega el lateral del Coordinador dentro de la misma ventana. El rayo cambia la preferencia predeterminada de modo Fast en Codex. La onda dorada aparece al activar Fast o abrir el panel con el modo activo.
 
 La hora corresponde a la zona horaria local de Windows, en formato 24 h. Ejemplo: `2h 00m · 20:30`; un reinicio futuro muestra `3d 0h · 01/12 18:30`. Cuando el proveedor no informa un reinicio, se mantiene `sin uso` o `7 d móvil`: no se inventa una hora.
 
@@ -77,7 +108,9 @@ La flecha a la izquierda del título **Límites IA** abre el lateral del Coordin
 
 La sección junto a los anillos muestra dos logos del mismo tamaño visible. El **pensador va arriba y delante** y el **ejecutor abajo y detrás**. La separación deja ver el fondo en el tema transparente y usa el color del tema en claro y oscuro. En reposo, ambos logos usan el color del modo: amarillo para **A pedido**, verde para **Activado** y rojo para **Desactivado** o sin disponibilidad. Durante una corrida, el halo se desplaza del pensador en celeste hacia el ejecutor en azul. Con movimiento reducido, ambos colores quedan fijos.
 
-Los logos superpuestos de la píldora también abren el lateral. En **Roles y carpetas…**, elegí qué agente planifica y cuál ejecuta. La actividad en vivo aparece automáticamente. Para recuperar el historial, agregá la raíz de cada proyecto que contiene `.coord`.
+Los logos superpuestos de la píldora también abren el lateral. Usá **Roles…**, encima de los logos, para elegir el agente que planifica y el que ejecuta.
+
+En **Carpetas…**, junto a **Comunicación entre IAs**, elegí dónde guardar los planes, mensajes e informes nuevos. El Coordinador los agrupa por proyecto y sigue usando el directorio de trabajo de cada tarea. Si no elegís una carpeta común, guarda los datos en `.coord` dentro de cada proyecto. Podés agregar proyectos al historial para incluir su actividad anterior en el panel.
 
 Hacé clic en **Piensa** o **Ejecuta** para elegir el modelo y el nivel de razonamiento del agente que aparece en ese rol. **Predeterminado del agente** conserva las preferencias normales de su CLI. Codex usa el catálogo de modelos que guarda su cliente para la cuenta activa. Claude Code admite sus alias y también permite escribir un ID. Para el traspaso manual a Antigravity, elegí las preferencias guardadas en el selector del IDE antes de enviar el encargo. Gemini CLI permite elegir el modelo y su nivel se configura en ese cliente.
 
@@ -85,7 +118,7 @@ Debajo de cada agente se ven su **modelo y nivel de razonamiento**, los elegidos
 
 ### Expresividad y perfiles del pensador
 
-El selector de **Expresividad** de la tarjeta define cuánto detalla el pensador al escribirle al ejecutor:
+El selector de **Expresividad** de la tarjeta define cuánto detalla el pensador al escribirle al ejecutor. Hacé clic en un punto o arrastrá la perilla para elegir el nivel.
 
 | Nivel | Extensión por sección | Qué incluye |
 |---|---|---|
@@ -167,13 +200,13 @@ El saldo viene de `rateLimitResetCredits` en la lectura oficial de Codex app-ser
 | Proveedor | Fuente | Límites de compatibilidad |
 | --- | --- | --- |
 | Codex | `codex app-server`, métodos `account/read` y `account/rateLimits/read`; registros de sesiones como respaldo | Puede cambiar entre versiones del CLI. Los workspaces inactivos pueden mostrar el último dato guardado. |
-| Claude | Endpoint OAuth de uso, statusline de Claude Code y caché; estimación calibrada como alternativa | El endpoint OAuth es interno/no documentado y puede cambiar. La statusline requiere una sesión que entregue los campos esperados. |
+| Claude | Barra de estado de Claude Code, historial local de Claude Desktop y estimaciones calibradas | La barra de estado depende del plan y de la sesión. El formato interno del historial de Claude Desktop puede cambiar. |
 | Antigravity | Servidor local, `RetrieveUserQuotaSummary` | Endpoint interno, dependiente de la versión. Si la app está cerrada puede mostrar el último dato. |
 | Manual | Porcentaje y reinicio ingresados por el usuario | No se sincroniza con el proveedor. |
 
 La configuración y cachés viven en `%APPDATA%\LimitesIA`: `config.json`, `state.json`, `claude_rate_limits.json` y el icono de bandeja. No deben subirse a GitHub. La ruta también puede estar virtualizada según el proceso que lance el programa.
 
-Codex utiliza su login mediante app-server. Para consultar el endpoint de Claude, el lector existente **sí lee el token OAuth local del CLI y lo envía a `api.anthropic.com`**; no lo muestra ni lo incluye en el repositorio. Podés desactivar esa consulta con `"use_api": false` en la cuenta Claude y usar la statusline. Antigravity utiliza el token CSRF de su servidor local. Revisá [SECURITY.md](SECURITY.md) antes de compartir archivos de diagnóstico.
+Codex utiliza su login mediante app-server. Claude gestiona el inicio de sesión en su propio cliente y el widget lee únicamente datos locales de uso y el estado de conexión del CLI. Antigravity utiliza el token CSRF de su servidor local. Revisá la guía antes de compartir archivos de diagnóstico. [Seguridad y privacidad](SECURITY.md)
 
 Las conexiones MCP son opcionales:
 

@@ -284,6 +284,16 @@ class Tray:
                 shell32.Shell_NotifyIconW(2, ctypes.byref(self._nid(0)))
                 shell32.Shell_NotifyIconW(0, ctypes.byref(self._nid(0x1 | 0x2 | 0x4)))
 
+    def notify(self, title, message):
+        if not self.hwnd:
+            return False
+        with self._lock:
+            nid = self._nid(0x10)  # NIF_INFO
+            nid.szInfoTitle = title[:63]
+            nid.szInfo = message[:255]
+            nid.dwInfoFlags = 0x1  # NIIF_INFO
+            return bool(shell32.Shell_NotifyIconW(1, ctypes.byref(nid)))
+
     def close(self):
         if self.hwnd:
             shell32.Shell_NotifyIconW(2, ctypes.byref(self._nid(0)))  # NIM_DELETE

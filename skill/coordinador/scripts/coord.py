@@ -191,28 +191,31 @@ def runs_root(cwd):
 
 
 def new_run(cwd):
+    from limites_ia_archive import location, prepare_destination
+    config = load_config()
+    root = prepare_destination(cwd, config) if location(config) else runs_root(cwd)
     rid = datetime.datetime.now().strftime("%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:4]
-    path = os.path.join(runs_root(cwd), rid)
+    path = os.path.join(root, rid)
     os.makedirs(path)
     return rid, path
 
 
 def find_run(rid, cwd):
+    from limites_ia_archive import project_metadata
     if os.path.isdir(rid) and os.path.isfile(os.path.join(rid, "meta.json")):
         return os.path.abspath(rid)
-    root = os.path.join(cwd, RUNS_DIRNAME)
+    metas = list(project_metadata(cwd, load_config()))
     if rid in ("last", "ultimo", "último"):
-        metas = sorted(glob.glob(os.path.join(root, "*", "meta.json")), key=os.path.getmtime)
         if not metas:
-            die("No hay corridas en " + root)
-        return os.path.dirname(metas[-1])
-    p = os.path.join(root, rid)
-    if not os.path.isfile(os.path.join(p, "meta.json")):
-        hits = glob.glob(os.path.join(root, "*" + rid + "*", "meta.json"))
-        if len(hits) == 1:
-            return os.path.dirname(hits[0])
-        die("No encuentro la corrida '%s' en %s" % (rid, root))
-    return p
+            die("No hay actividad en " + cwd)
+        return str(max(metas, key=os.path.getmtime).parent)
+    exact = next((meta for meta in metas if meta.parent.name == rid), None)
+    if exact:
+        return str(exact.parent)
+    hits = [meta for meta in metas if rid in meta.parent.name]
+    if len(hits) == 1:
+        return str(hits[0].parent)
+    die("No encuentro la ejecución '%s' en %s" % (rid, cwd))
 
 
 def meta_of(run):
@@ -631,9 +634,10 @@ def cmd_plan(a):
         die("No existe el plan " + path)
     # status: última corrida de cada sección
     pdir = os.path.dirname(path)
-    root = pdir if os.path.basename(pdir) == RUNS_DIRNAME else os.path.join(pdir, RUNS_DIRNAME)
+    from limites_ia_archive import project_metadata
+    project = os.path.dirname(pdir) if os.path.basename(pdir) == RUNS_DIRNAME else pdir
     last = {}
-    for mp in sorted(glob.glob(os.path.join(root, "*", "meta.json")), key=os.path.getmtime):
+    for mp in sorted(project_metadata(project, load_config()), key=os.path.getmtime):
         m = load_json(mp, {}) or {}
         if m.get("plan") and os.path.normcase(os.path.abspath(m["plan"])) == os.path.normcase(path):
             r = load_json(os.path.join(os.path.dirname(mp), "report.json"), {}) or {}
@@ -952,10 +956,11 @@ def cmd_tail(a):
 
 
 def cmd_list(a):
-    root = os.path.join(os.path.abspath(a.cwd or os.getcwd()), RUNS_DIRNAME)
-    metas = sorted(glob.glob(os.path.join(root, "*", "meta.json")), key=os.path.getmtime)[-a.n:]
+    from limites_ia_archive import project_metadata
+    cwd = os.path.abspath(a.cwd or os.getcwd())
+    metas = sorted(project_metadata(cwd, load_config()), key=os.path.getmtime)[-a.n:]
     if not metas:
-        print("Sin corridas en " + root)
+        print("Sin actividad en " + cwd)
     for mp in metas:
         m = load_json(mp, {}) or {}
         r = load_json(os.path.join(os.path.dirname(mp), "report.json"), {}) or {}

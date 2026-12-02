@@ -243,6 +243,9 @@ COMM_HEADER = 'coord:communication'
 COMM_BODY = 'coord:communication-body'
 MODE_STRIP = 'coord:mode-strip'
 APPLY = 'coord:apply'
+ROLES = 'coord:roles'
+FOLDERS = 'coord:folders'
+EXPRESSION = 'coord:expression'
 MODE_ORDER = tuple(coord.MODES)
 MODE_HELP = {
     'auto': ('Se coordina sólo cuando pedís', 'trabajar con otro agente.'),
@@ -256,7 +259,7 @@ def communication_layout(state, expanded, stats=None):
         stats = coord.communication(state)
     header = max(333+52+18, 324+52+18+max(0, min(len(state.tasks), 3)-1)*35)
     body_height = 70+25*len(stats[2]) if stats[2] else 53
-    height = header+78+(6+body_height if expanded else 0)
+    height = header+109+(6+body_height if expanded else 0)
     return header, body_height, height
 
 
@@ -392,6 +395,39 @@ def _install_overlay(c, t, u, bounds, hits, controls, hover, press, amount):
     c.text(cx, cy+32*u, 'Activá los controles del Coordinador', 9.5*u, anchor='mm')
 
 
+def _expression(c, box, _hover, _amount, *, u, t, card, accent, picker, chip_label,
+                position, active_level=None, chip_hover=False, chip_press=0):
+    from .views import solid
+    x1, top, x2, _ = box
+    left, right = x1+7*u, x2-7*u
+    muted = t['sub']
+    level = min(5, max(1, round(position)))
+    name = coord_expression.LEVELS[level][0]
+    c.text(left, top+12*u, 'Expresividad', 9*u, fill=muted)
+    c.text(left+c.textlen('Expresividad ', 9*u), top+12*u, name, 9*u, 'semibold', fill=accent if picker else muted)
+    width = c.textlen(chip_label, 9*u, 'semibold')+26*u
+    chip = (right-width, top+3*u, right, top+21*u)
+    _brief_chip(c, chip, chip_hover, chip_press, u=u, t=t, card=card, label=chip_label, enabled=picker, muted=muted)
+    sy = top+36*u
+    color = accent if picker else muted
+    c.rrect(left, sy-2*u, right, sy+2*u, 2*u, fill=solid(card, t['track']))
+    step = (right-left)/4
+    knob = left+step*(position-1)
+    if knob > left:
+        c.rrect(left, sy-2*u, knob, sy+2*u, 2*u, fill=color)
+    for i in range(1, 6):
+        cx = left+step*(i-1)
+        if abs(cx-knob) < 6*u:
+            continue
+        cell = (cx-step/2, sy-10*u, cx+step/2, sy+10*u)
+        _expr_dot(c, cell, i == active_level, 0, u=u, t=t, card=card, color=color, on=cx < knob,
+                  cx=cx, cy=sy, enabled=picker, knob=False)
+    c.circle(knob, sy, 6*u, fill=color)
+    c.circle(knob, sy, 2.4*u, fill=card)
+    detail = coord_expression.LEVEL_DETAIL[level]
+    c.text(left, top+56*u, c.fit(detail, 8.6*u, 'regular', right-left), 8.6*u, fill=muted)
+
+
 def sidebar(c, t, u, x, y, h, state, hover, press, amount, hits, pending, controls=None,
             selection=None, pending_mode=None, comm_reveal=0, comm_layout=False, expr_position=None,
             rules_status=None, applying=False):
@@ -408,6 +444,21 @@ def sidebar(c, t, u, x, y, h, state, hover, press, amount, hits, pending, contro
                     'En curso' if state.active else 'Sin actividad')
     c.text(x2, y+22*u, availability, 10*u, 'semibold',
            fill=state_colors(state, t['light'])[0], anchor='rm')
+
+    def button(key, label, bx, by, width, *, available=None):
+        box = bx, by, bx+width, by+26*u
+        enabled = not pending and (state.installed if available is None else available)
+        draw = partial(_side_button, u=u, t=t, accent=accent, label=label, enabled=enabled)
+        if controls is None:
+            draw(c, box, key == hover, amount if key == press else 0)
+        else:
+            controls[key] = (box, draw)
+        if enabled:
+            hits[key] = box
+
+    bottom = y+h
+    button(ROLES, 'Roles…', x1, y+37*u, x2-x1)
+    y += 31*u
     card = solid(bg, t['card'])
     c.rrect(x1, y+42*u, x2, y+(120+52+18)*u, 8*u, fill=card)
     think, execute = state.pair
@@ -440,62 +491,31 @@ def sidebar(c, t, u, x, y, h, state, hover, press, amount, hits, pending, contro
                 draw(c, box, key == hover, amount if key == press else 0)
             else:
                 controls[key] = (box, draw)
-    # expresividad del pensador (1..5) y perfil de pre-instrucciones
     c.d.line(c.box(left, y+118*u, right, y+118*u), fill=solid(card, t['track']), width=max(1, round(c.SS*u*.8)))
     pos = float(expr_position) if expr_position is not None else float(state.expressiveness)
-    level = min(5, max(1, int(round(pos))))
-    level_name = coord_expression.LEVELS[level][0]
-    c.text(left, y+132*u, 'Expresividad', 9*u, fill=muted)
-    c.text(left + c.textlen('Expresividad ', 9*u), y+132*u, level_name, 9*u, 'semibold',
-           fill=accent if picker else muted)
     chip_label = c.fit('Automático' if state.brief_profile == coord_expression.AUTO else state.brief_label,
                        9*u, 'semibold', 84*u)
     cw = c.textlen(chip_label, 9*u, 'semibold') + 26*u
     chip = (right - cw, y+123*u, right, y+141*u)
-    draw_chip = partial(_brief_chip, u=u, t=t, card=card, label=chip_label, enabled=picker, muted=muted)
-    if controls is None or not picker or pending:
-        draw_chip(c, chip, hover == 'coord:brief', amount if press == 'coord:brief' else 0)
+    box = (left-7*u, y+120*u, right+7*u, y+184*u)
+    draw = partial(_expression, u=u, t=t, card=card, accent=accent, picker=picker, chip_label=chip_label, position=pos)
+    if controls is None:
+        draw(c, box, False, 0, chip_hover=hover == 'coord:brief', chip_press=amount if press == 'coord:brief' else 0)
     else:
-        controls['coord:brief'] = (chip, draw_chip)
+        controls[EXPRESSION] = (box, draw)
     if picker and not pending:
         hits['coord:brief'] = chip
-    # selector de 5 pasos
-    sy = y+156*u
-    color = accent if picker else muted
-    c.rrect(left, sy - 2*u, right, sy + 2*u, 2*u, fill=solid(card, t['track']))
-    step = (right-left)/4
-    knob = left + step*(pos-1)
-    c.rrect(left, sy - 2*u, knob, sy + 2*u, 2*u, fill=color)
-    for i in range(1, 6):
-        cx = left + step*(i-1)
-        key = 'coord:expr:%d' % i
-        cell = (cx - step/2, sy - 10*u, cx + step/2, sy + 10*u)
-        draw_dot = partial(_expr_dot, u=u, t=t, card=card, color=color, on=cx <= knob + 1, cx=cx, cy=sy,
-                           enabled=picker, knob=abs(cx-knob) < step*.5)
-        if controls is None or not picker or pending:
-            draw_dot(c, cell, hover == key, 0)
-        else:
-            controls[key] = (cell, draw_dot)
-        if picker and not pending:
+        if controls is not None:
+            controls['coord:brief'] = (chip, None)
+        step = (right-left)/4
+        for i in range(1, 6):
+            cx = left+step*(i-1)
+            half_step = step/2
+            cell = (max(x1, cx-half_step), y+146*u, min(x2, cx+half_step), y+166*u)
+            key = f'coord:expr:{i}'
             hits[key] = cell
-    c.circle(knob, sy, 6*u, fill=color)          # perilla (se desliza durante la animación)
-    c.circle(knob, sy, 2.4*u, fill=card)
-    # descripción del nivel, debajo de la barra
-    detail = coord_expression.LEVEL_DETAIL[level]
-    c.text(left, y+176*u, c.fit(detail, 8.6*u, 'regular', right-left), 8.6*u, fill=muted)
-
-    def button(key, label, bx, by, width, *, available=None):
-        box = bx, by, bx+width, by+26*u
-        if available is None:
-            available = state.installed or key == 'coord:settings'
-        enabled = not pending and available
-        draw = partial(_side_button, u=u, t=t, accent=accent, label=label, enabled=enabled)
-        if controls is None:
-            draw(c, box, key == hover, amount if key == press else 0)
-        else:
-            controls[key] = (box, draw)
-        if enabled:
-            hits[key] = box
+            if controls is not None:
+                controls[key] = (cell, None)
 
     enabled = state.installed and not pending
     track = (x1, y+202*u, x2, y+235*u)
@@ -526,16 +546,15 @@ def sidebar(c, t, u, x, y, h, state, hover, press, amount, hits, pending, contro
         c.text(x1, y+(269+i*13)*u, c.fit(line, 10*u, 'regular', x2-x1), 10*u, fill=muted)
     if not state.installed:
         _install_overlay(c, t, u, (x1, y+42*u, x2, y+290*u), hits, controls, hover, press, amount)
-    button('coord:settings', 'Roles y carpetas…', x1, y+300*u, x2-x1)
     active_tasks = sum(task.status == 'running' for task in state.tasks)
     activity = f'Tareas · {active_tasks} en curso' if active_tasks else 'Tareas recientes'
-    c.text(x1, y+341*u, activity, 11*u, 'semibold', fill=accent if state.active else t['text'])
+    c.text(x1, y+310*u, activity, 11*u, 'semibold', fill=accent if state.active else t['text'])
     if not state.tasks:
-        c.text(x1, y+364*u, 'Todavía no hay actividad.', 10*u, fill=muted)
+        c.text(x1, y+334*u, 'Todavía no hay actividad.', 10*u, fill=muted)
         if not state.folders:
-            c.text(x1, y+380*u, 'Agregá carpetas para ver su historial.', 9.5*u, fill=muted)
+            c.text(x1, y+350*u, 'Agregá carpetas para ver el historial.', 9.5*u, fill=muted)
     for i, task in enumerate(state.tasks[:3]):
-        row = y+(362+i*35)*u
+        row = y+(331+i*35)*u
         key = 'coord:task:'+task.id
         box = x1, row-10*u, x2, row+23*u
         draw = partial(_task_row, u=u, t=t, accent=accent, task=task)
@@ -546,6 +565,7 @@ def sidebar(c, t, u, x, y, h, state, hover, press, amount, hits, pending, contro
             controls[key] = (box, draw)
     stats = coord.communication(state)
     offset, height, _ = communication_layout(state, comm_layout, stats)
+    button(FOLDERS, 'Carpetas…', x1, y+(offset-33)*u, x2-x1, available=True)
     header = (x1, y+offset*u, x2, y+(offset+28)*u)
     body = (x1, y+(offset+34)*u, x2, y+(offset+34+height)*u)
     draw_header = partial(_comm_header, u=u, t=t, stats=stats, opened=comm_reveal)
@@ -568,7 +588,7 @@ def sidebar(c, t, u, x, y, h, state, hover, press, amount, hits, pending, contro
     else:
         count = len(applied)
         label = f"Aplicada a {count} {'agente' if count == 1 else 'agentes'}"
-    foot = y+h-40*u
+    foot = bottom-40*u
     c.text(x1, foot+6*u, 'Skill Coordinador', 9.5*u, 'semibold', fill=t['text'])
     c.text(x1, foot+20*u, label, 9.5*u, fill=muted)
     if applying or not applied or len(applied) < len(targets):

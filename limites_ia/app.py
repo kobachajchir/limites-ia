@@ -15,14 +15,16 @@ from pathlib import Path
 
 from PIL import Image
 
-from . import (codex_speed, coordinator, coord_chat, coord_expression, coord_install, coord_models, coord_views,
-               core, ui, usage_ledger, views, winshell)
+from . import (claude_connection, codex_speed, coordinator, coord_chat, coord_expression, coord_install, coord_models, coord_views,
+               core, quota_monitor, ui, usage_ledger, views, winshell)
 from .widget import CalibrateDialog, ManualDialog, Settings, single_instance
 
 ANIM_MS = 190
 PILL_MORPH_MS = 220
+SIDEBAR_MS = 220
 FAST_WAVE_MS = 260
 REFRESH_SPIN_MS = 280
+GEAR_SPIN_MS = 150
 BUTTON_TIP_MS = 400
 MODE_SLIDE_SECONDS = .16
 BLUR_LEVELS = ((0, "Desactivado"), (18, "Suave"), (36, "Medio"), (64, "Intenso"))
@@ -40,8 +42,16 @@ class App:
         self.root.withdraw()
         self.cfg = core.load_config()
         self.rows = []
+        self._rows_loaded = False
         self.last_refresh = None
         self._refresh_jobs = 0
+        self._retry_queue = {}
+        self._retry_until = {}
+        self._active_refresh = None
+        self._monitor = quota_monitor.QuotaMonitor()
+        self._diagnosis_key = None
+        self._history_days = 0
+        self._history_series = 0
         self.q = queue.Queue()
         self.style = self.cfg.get("style", "win11")
         self.layout = self.cfg.get("layout", "horizontal")
@@ -58,6 +68,8 @@ class App:
         self.blur_radius = max(0, min(BLUR_MAX, radius))
         self.cfg.update(blur_radius=self.blur_radius, blur_profile=2)
         self._backdrop = None
+        self._backdrop_xy = None
+        self._sidebar_resize = None
         self._panel_alpha = self._surface_alpha
         self._comm_open = False
         self._comm_progress = 0.
@@ -80,8 +92,12 @@ class App:
         self.press_btn = None
         self.press_amount = 0.0
         self._press_after = None
-        self._refresh_spin_at = None
-        self._refresh_spin_after = None
+        self._expr_drag = None
+        self._expr_preview = None
+        self._expr_slide = None
+        self._expr_target = None
+        self._header_spins = {}
+        self._header_spin_after = None
         self._press_origin = None
         self.hits = []
         self.panel_hits = {}
@@ -118,6 +134,8 @@ class App:
         self.reset_panel = False
         self._reset_account = None
         self._panel_accounts = []
+        self._claude_login_task = None
+        self._provider_page = 0
         self.resets = []
         self.reset_count = "—"
 
@@ -166,20 +184,63 @@ class App:
         return 255 * self.opacity if self.style == 'win11' else 255
 
     # ------------------------------------------------------------------ datos
-    def refresh(self):
-        cfg = self.cfg
-        self._refresh_jobs += 1
+    def refresh(self, target=None, *, force=True):
+        key = core.row_key(target) if target else None
+        if self._refresh_jobs:
+            if target and (key != self._active_refresh or not force):
+                pending = self._retry_queue.get(key)
+                self._retry_queue[key] = (target, force and (pending is None or pending[1]))
+            return
+        if target and force and time.monotonic() < self._retry_until.get(key, 0):
+            return
+        if target:
+            self._retry_until[key] = time.monotonic()+10
+            self.root.after(10100, self._refresh_detail)
+        cfg = dict(self.cfg, accounts=[dict(a) for a in self.cfg.get('accounts', [])])
+        self._refresh_jobs = 1
+        self._active_refresh = key
         if self.panel_tipw.visible:
             self._show_panel_tip()
 
         def work():
             try:
-                self.q.put(("rows", core.collect(cfg)))
+                self.q.put(("rows", (key, core.collect(cfg, autodetect=True, target=target, force=force))))
             except Exception as e:
                 print("error:", e, file=sys.stderr)
                 self.q.put(("refresh_failed", None))
 
         threading.Thread(target=work, daemon=True).start()
+        self._refresh_detail()
+
+    def _next_retry(self):
+        self._active_refresh = None
+        while self._retry_queue and not self._refresh_jobs:
+            key = next(iter(self._retry_queue))
+            target, force = self._retry_queue.pop(key)
+            self.refresh(target, force=force)
+
+    def _accept_rows(self, key, rows):
+        if key is not None:
+            rows = [r for r in rows if core.row_key(r['account']) == key]
+            if not rows:
+                selected = next((r for r in self.rows if core.row_key(r['account']) == key), None)
+                if selected:
+                    rows = [{'account': selected['account'], 'data': {
+                        win: core._empty(detail='La fuente dejó de estar disponible')
+                        for win, _ in views.usage_windows(selected)}}]
+        if key is None:
+            try:
+                self._ledger().add(rows)
+            except Exception as e:
+                print("historial:", e, file=sys.stderr)
+        self._monitor.consume(rows, self.cfg.get('quota_alerts') or {},
+                              self.tray.notify if self.tray else lambda *_: False)
+        if key is None:
+            self.rows = rows
+            self.last_refresh = time.time()
+            self._rows_loaded = True
+        elif rows:
+            self.rows = [rows[0] if core.row_key(r['account']) == key else r for r in self.rows]
 
     def poll(self):
         try:
@@ -232,13 +293,9 @@ class App:
                     if self.panel_open and not self.anim:
                         self.render_panel()
                 elif kind == "rows":
-                    self._refresh_jobs = max(0, self._refresh_jobs-1)
-                    self.rows = val
-                    try:
-                        self._ledger().add(val)     # historial para el consumo de cada corrida
-                    except Exception as e:
-                        print("historial:", e, file=sys.stderr)
-                    self.last_refresh = time.time()
+                    self._refresh_jobs = 0
+                    self._active_refresh = None
+                    self._accept_rows(*val)
                     self.render_pill()
                     if self.panel_open and not self.anim:
                         self.render_panel()
@@ -246,8 +303,11 @@ class App:
                         self.update_tray()
                     except Exception as e:
                         print("bandeja:", e, file=sys.stderr)
+                    self._next_retry()
                 elif kind == "refresh_failed":
-                    self._refresh_jobs = max(0, self._refresh_jobs-1)
+                    self._refresh_jobs = 0
+                    self._next_retry()
+                    self._refresh_detail()
                     if self.panel_tipw.visible:
                         self._show_panel_tip()
         except queue.Empty:
@@ -260,13 +320,22 @@ class App:
         if self.last_refresh is None or time.time() - self.last_refresh >= self.cfg.get("refresh_seconds", 60):
             self.refresh()
         else:
+            for row in self.rows:
+                self._monitor.present(row, time.time())
             self.render_pill()
             if self.panel_open and not self.anim:
                 self.render_panel()
         self.root.after(30000, self.tick)
 
     def view_rows(self):
-        return self.rows or [{"account": a, "data": {}} for a in self.cfg.get("accounts", [])]
+        if self._rows_loaded:
+            return self.rows
+        return [{'account': a, 'data': {}} for a in self.cfg.get('accounts', []) if not a.get('hidden')]
+
+    def bar_rows(self):
+        hidden = set(self.cfg.get('hidden_bar_providers') or ())
+        rows = [row for row in self.view_rows() if core.provider_id(row['account']) not in hidden]
+        return quota_monitor.ordered(rows, self.cfg)
 
     # ------------------------------------------------------------------ geometría
     def screen(self):
@@ -294,9 +363,9 @@ class App:
 
     # ------------------------------------------------------------------ píldora
     def render_pill(self, *, anchor=None):
-        rows = self.view_rows()
+        rows = self.bar_rows()
         if self.show_reset_total:
-            self.reset_count, _ = views.banked_resets(rows, time.time())
+            self.reset_count, _ = views.banked_resets(self.view_rows(), time.time())
         self._pill_theme = views.floating_pill_theme(self.t) if self.layout == 'horizontal' and not self.dock else self.t
         if self.pill_compact:
             self.hits = []
@@ -310,7 +379,7 @@ class App:
         self._collapse_hit = self.coord_hit = self.reset_hit = self._coord_glow = None
         t = self._pill_theme
         if self.pill_compact:
-            frame = views.compact_pill(self.view_rows(), t, self.u, self._pill_action_hover)
+            frame = views.compact_pill(self.bar_rows(), t, self.u, self._pill_action_hover)
         else:
             frame = self._pill_base
             boundaries = []
@@ -447,6 +516,11 @@ class App:
                 else:
                     self._toggle_coord()
             else:
+                i = self.hit_index(x, y)
+                rows = self.bar_rows()
+                if i is not None and i < len(rows) and views.row_error(rows[i]):
+                    self._open_diagnosis(rows[i]['account'])
+                    return
                 if not self.panel_open:
                     self.reset_panel = False
                 self.toggle_panel()
@@ -595,12 +669,52 @@ class App:
             self._schedule_coord_frame()
 
     def _toggle_coord(self):
-        was_open = self.panel_open
-        self.coord_side = not self.coord_side if was_open and not self.reset_panel else True
-        if was_open:
-            self.close_panel(instant=True)
-        self.reset_panel = False
-        self.open_panel()
+        if self._sidebar_resize is not None:
+            return
+        self._diagnosis_key = None
+        if not self.panel_open or self.reset_panel:
+            if self.panel_open:
+                self.close_panel(instant=True)
+            self.coord_side = True
+            self.reset_panel = False
+            self.open_panel()
+            return
+        source = self._panel_controls.normal
+        old_x, old_y = self.panel.x, self.panel.y
+        self._cancel_anim()
+        self._hide_panel_tip()
+        self.hover_btn = self.press_btn = self._press_origin = None
+        self.press_amount = 0
+        self._expr_drag = self._expr_preview = None
+        self.coord_side = not self.coord_side
+        if not self.motion:
+            self.render_panel()
+            return
+        token = self._sidebar_resize = object()
+        new_x, new_y = self.render_panel(present=False, sidebar_target=True)
+        target = self._panel_controls.normal
+        expanded = target if self.coord_side else source
+        margin = self.panel_m
+        radius = self.t['panel_r'] * self.panel_u
+        bottom_aligned = not self.pill.visible or self.layout == 'vertical' or self.pill.y > self.screen()[1]/2
+        started = time.monotonic()
+
+        def step():
+            if self._sidebar_resize is not token:
+                return
+            progress = min(1., (time.monotonic()-started)*1000/SIDEBAR_MS)
+            if progress >= 1:
+                self._sidebar_resize = None
+                self.render_panel()
+                return
+            phase = ui.ease_out(progress)
+            width = round(source.width+(target.width-source.width)*phase)
+            height = round(source.height+(target.height-source.height)*phase)
+            frame = views.reveal_panel_left(expanded, width, height, margin, radius, bottom_aligned)
+            self.panel.show(frame, round(old_x+(new_x-old_x)*phase), round(old_y+(new_y-old_y)*phase), self._panel_alpha)
+            self.root.after(16, step)
+
+        step()
 
     def _toggle_resets(self, account=None):
         if self.panel_open and self.reset_panel and self._reset_account == account:
@@ -660,8 +774,9 @@ class App:
 
     def _expr_position(self):
         """Posición (1..5, con decimales) de la perilla de expresividad: animada hacia el destino."""
-        slide = getattr(self, "_expr_slide", None)
-        target = getattr(self, "_expr_target", None)
+        if self._expr_preview is not None:
+            return self._expr_preview
+        slide, target = self._expr_slide, self._expr_target
         if slide is None:
             return float(target if target is not None else self.coord_state.expressiveness)
         start, end, started = slide
@@ -670,6 +785,11 @@ class App:
 
     def _set_expressiveness(self, level):
         start = self._expr_position()
+        self._expr_preview = None
+        if level == self.coord_state.expressiveness:
+            self._expr_slide = None
+            self._paint_panel_controls()
+            return
         self._expr_target = level                    # se ve al instante, aunque se esté guardando
         self._expr_slide = (start, float(level), time.monotonic()) if self.motion else None
         self._save_coord(expression=(level, None))
@@ -680,14 +800,37 @@ class App:
             self._expr_slide = None
             return
         if not self.anim:
-            self.render_panel()
-        slide = getattr(self, "_expr_slide", None)
+            self._paint_panel_controls()
+        slide = self._expr_slide
         if slide and time.monotonic() - slide[2] < self.EXPR_SLIDE_SECONDS:
             self.root.after(16, self._expr_frame)
         else:
             self._expr_slide = None
             if not self.anim:
-                self.render_panel()
+                self._paint_panel_controls()
+
+    def _expression_event(self, kind, x, button):
+        if kind == 'down' and button and button.startswith('coord:expr:'):
+            box, _ = self._panel_controls.buttons[coord_views.EXPRESSION]
+            self._expr_drag = (x, box[0]+7*self.panel_u, box[2]-7*self.panel_u)
+            self._press_origin = None
+            self._hide_panel_tip()
+            return True
+        if self._expr_drag is None:
+            return False
+        initial, left, right = self._expr_drag
+        position = 1+4*min(1., max(0., (x-left)/(right-left)))
+        if kind == 'move':
+            if self._expr_preview is not None or abs(x-initial) >= 3*self.dpi:
+                self._expr_preview = position
+                self._paint_panel_controls()
+        elif kind == 'up':
+            self._expr_drag = None
+            self._set_expressiveness(int(position+.5))
+        elif kind == 'cancel':
+            self._expr_drag = self._expr_preview = None
+            self._paint_panel_controls()
+        return True
 
     def _mode_position(self):
         if self._mode_slide is None:
@@ -1108,33 +1251,95 @@ class App:
             self._hide_panel_tip()
             self.coord_dialog = coord_install.InstallDialog(self)
 
-    def _coord_settings(self):
+    def _coord_form(self, title):
         if self.coord_dialog:
             self.coord_dialog.lift()
-            return
+            return None
+        self._hide_panel_tip()
         win = self.coord_dialog = tk.Toplevel(self.root)
-        win.title("Coordinador · Roles y carpetas")
+        win.title(title)
         win.resizable(True, False)
+        win.attributes('-topmost', True)
         body = ttk.Frame(win, padding=16)
         body.pack(fill="both", expand=True)
-        ttk.Label(body, text="Roles globales de la skill").grid(row=0, column=0, columnspan=2, sticky="w")
+        body.columnconfigure(1, weight=1)
+
+        def dismiss():
+            self.coord_dialog = None
+            win.destroy()
+
+        win.protocol('WM_DELETE_WINDOW', dismiss)
+        win.bind('<Escape>', lambda _event: dismiss())
+        return win, body, dismiss
+
+    def _coord_roles(self):
+        form = self._coord_form('Coordinador · Roles')
+        if form is None:
+            return
+        win, body, dismiss = form
         names = {label: agent for agent, label in coordinator.AGENTS.items()}
         role_vars = []
         for row, (label, role) in enumerate((("Piensa", self.coord_state.thinker),
-                                             ("Ejecuta", self.coord_state.executor)), start=1):
+                                             ("Ejecuta", self.coord_state.executor))):
             value = tk.StringVar(win, value=coordinator.AGENTS[role])
             ttk.Label(body, text=label).grid(row=row, column=0, sticky="w", pady=4)
             ttk.Combobox(body, textvariable=value, values=list(names),
-                         state="readonly" if self.coord_script else "disabled", width=30).grid(
-                row=row, column=1, sticky="ew", padx=(12, 0))
+                         state='readonly', width=30).grid(row=row, column=1, sticky='ew', padx=(12, 0))
             role_vars.append(value)
-        ttk.Label(body, text="Historial de proyectos (opcional)").grid(
-            row=3, column=0, columnspan=2, sticky="w", pady=(16, 5))
-        ttk.Label(body, text="La actividad en vivo aparece automáticamente. Para recuperar el historial, agregá la "
-                 "raíz del proyecto que contiene .coord. El plan sigue eligiendo dónde se trabaja.",
-                 wraplength=420).grid(row=4, column=0, columnspan=2, sticky="w", pady=(0, 6))
+        status = tk.StringVar(win)
+
+        def save():
+            roles = tuple(names[var.get()] for var in role_vars)
+            if roles[0] == roles[1]:
+                status.set('Elegí dos agentes distintos.')
+                return
+            if roles != (self.coord_state.thinker, self.coord_state.executor):
+                self._save_coord(roles=roles)
+            dismiss()
+
+        def install_more():
+            dismiss()
+            self._coord_install()
+
+        ttk.Label(body, textvariable=status).grid(row=2, column=0, columnspan=2, sticky='w')
+        ttk.Button(body, text='Instalar skill en otros agentes…', command=install_more).grid(
+            row=3, column=0, columnspan=2, sticky='w', pady=(4, 6))
+        ttk.Button(body, text='Cancelar', command=dismiss).grid(row=4, column=0, sticky='w')
+        ttk.Button(body, text='Guardar', command=save).grid(row=4, column=1, sticky='e')
+
+    def _coord_folders(self):
+        form = self._coord_form('Coordinador · Carpetas')
+        if form is None:
+            return
+        win, body, dismiss = form
+        archive = coordinator.archive_directory()
+        destination = tk.StringVar(win, value=str(archive) if archive else '')
+        ttk.Label(body, text='Carpeta de comunicación e informes', font=('Segoe UI', 10, 'bold')).grid(
+            row=0, column=0, columnspan=2, sticky='w')
+        ttk.Label(body, text='Las nuevas tareas guardan aquí los planes, mensajes e informes, agrupados por proyecto.',
+                  wraplength=420).grid(row=1, column=0, columnspan=2, sticky='w', pady=(4, 6))
+        shown = tk.StringVar(win, value=destination.get() or 'Carpeta .coord de cada proyecto')
+        ttk.Entry(body, textvariable=shown, state='readonly', width=58).grid(
+            row=2, column=0, columnspan=2, sticky='ew')
+
+        def choose():
+            selected = filedialog.askdirectory(parent=win, title='Elegí la carpeta de comunicación e informes')
+            if selected:
+                destination.set(str(Path(selected)))
+                shown.set(destination.get())
+
+        def use_project():
+            destination.set('')
+            shown.set('Carpeta .coord de cada proyecto')
+
+        ttk.Button(body, text='Elegir carpeta…', command=choose).grid(row=3, column=0, sticky='w', pady=6)
+        ttk.Button(body, text='Usar carpeta del proyecto', command=use_project).grid(row=3, column=1, sticky='w')
+        ttk.Label(body, text='Historial de proyectos', font=('Segoe UI', 10, 'bold')).grid(
+            row=4, column=0, columnspan=2, sticky='w', pady=(12, 4))
+        ttk.Label(body, text='Agregá proyectos con historial en sus carpetas .coord para incluirlos en Comunicación.',
+                  wraplength=420).grid(row=5, column=0, columnspan=2, sticky='w', pady=(0, 6))
         folders = tk.Listbox(body, width=58, height=5, exportselection=False)
-        folders.grid(row=5, column=0, columnspan=2, sticky="ew")
+        folders.grid(row=6, column=0, columnspan=2, sticky='ew')
         for path in self.cfg.get("coord_folders", ()):
             folders.insert("end", path)
 
@@ -1150,39 +1355,28 @@ class App:
             if selected:
                 folders.delete(selected[0])
 
-        def dismiss():
-            self.coord_dialog = None
-            win.destroy()
-
-        def install_more():
-            dismiss()
-            self._coord_install()
-
         status = tk.StringVar(win)
 
         def save():
-            roles = tuple(names[var.get()] for var in role_vars)
-            old = (self.coord_state.thinker, self.coord_state.executor)
-            if self.coord_script and roles[0] == roles[1] and roles != old:
-                status.set("Elegí dos agentes distintos.")
+            if self.coord_pending:
+                status.set('Esperá a que termine el cambio en curso.')
+                return
+            try:
+                if destination.get() != (str(archive) if archive else ''):
+                    if destination.get():
+                        coord_install.enable_archive_support()
+                    coordinator.save_archive(destination.get())
+            except (OSError, ValueError) as error:
+                status.set(str(error))
                 return
             self.set_cfg(coord_folders=list(folders.get(0, "end")))
-            if self.coord_script and roles != old:
-                self._save_coord(roles=roles)
             dismiss()
 
-        ttk.Button(body, text="Agregar carpeta…", command=add).grid(row=6, column=0, sticky="w", pady=6)
-        ttk.Button(body, text="Quitar seleccionada", command=remove).grid(row=6, column=1, sticky="w", pady=6)
-        ttk.Label(body, textvariable=status).grid(row=7, column=0, columnspan=2, sticky="w")
-        ttk.Button(body, text="Instalar skill en otros agentes…", command=install_more).grid(
-            row=8, column=0, columnspan=2, sticky="w", pady=(8, 0))
-        ttk.Button(body, text="Cancelar", command=dismiss).grid(row=9, column=0, sticky="w", pady=(8, 0))
-        ttk.Button(body, text="Guardar", command=save).grid(row=9, column=1, sticky="e", pady=(8, 0))
-        body.columnconfigure(1, weight=1)
-        win.protocol("WM_DELETE_WINDOW", dismiss)
-        win.bind("<Escape>", lambda event: dismiss())
-        win.attributes("-topmost", True)
-        win.lift()
+        ttk.Button(body, text='Agregar proyecto…', command=add).grid(row=7, column=0, sticky='w', pady=6)
+        ttk.Button(body, text='Quitar seleccionado', command=remove).grid(row=7, column=1, sticky='w', pady=6)
+        ttk.Label(body, textvariable=status, wraplength=420).grid(row=8, column=0, columnspan=2, sticky='w')
+        ttk.Button(body, text='Cancelar', command=dismiss).grid(row=9, column=0, sticky='w', pady=(8, 0))
+        ttk.Button(body, text='Guardar', command=save).grid(row=9, column=1, sticky='e', pady=(8, 0))
 
     # ------------------------------------------------------------------ tooltip
     def show_pill_action_tip(self):
@@ -1196,7 +1390,7 @@ class App:
         self.tipw.show(img, x, y, 255)
 
     def show_tip(self, i):
-        rows = self.view_rows()
+        rows = self.bar_rows()
         if not 0 <= i < len(rows):
             return
         img, m = views.tip(rows[i], self.t, self.u, time.time())
@@ -1219,10 +1413,18 @@ class App:
         self.tipw.hide()
 
     def _panel_button_label(self, button):
+        if button and button.startswith('diagnosis:'):
+            return 'Ver diagnóstico, avisos e historial de la cuenta'
         if button == "close":
             return "Cerrar resets otorgados" if self.reset_panel else "Cerrar panel de límites"
         if button == "back":
             return "Volver al panel de límites"
+        if button and button.startswith('claude:'):
+            return views.CLAUDE_ACTIONS[button.split(':')[1]][1]
+        if button == 'page:prev':
+            return 'Proveedores anteriores'
+        if button == 'page:next':
+            return 'Proveedores siguientes'
         if button and button.startswith("resets:"):
             account = self._panel_accounts[int(button.removeprefix("resets:"))]
             return "Ver resets otorgados · " + account.get("name", "Codex")
@@ -1252,8 +1454,10 @@ class App:
             return f'Instalar la skill y aplicar las reglas en modo {mode} · {names}'
         if button == coord_views.INSTALL:
             return "Abrir el asistente de instalación del Coordinador"
-        if button == "coord:settings":
-            return "Guardando configuración…" if self.coord_pending else "Configurar roles y carpetas"
+        if button == coord_views.ROLES:
+            return 'Elegir qué agente piensa y cuál ejecuta'
+        if button == coord_views.FOLDERS:
+            return 'Elegir la carpeta de comunicación e informes'
         if button == "coord:communication":
             return "Plegar comunicación" if self._comm_open else "Ver comunicación entre agentes"
         if button and button.startswith("coord:task:"):
@@ -1263,8 +1467,8 @@ class App:
             return "Configurar modelo y razonamiento · " + coordinator.AGENTS[agent]
         if button and button.startswith("coord:expr:"):
             level = int(button.rsplit(":", 1)[1])
-            name, words, rule = coord_expression.LEVELS[level]
-            return "Expresividad %d/5 · %s (~%d palabras por sección). %s" % (level, name, words, rule)
+            name, words, _ = coord_expression.LEVELS[level]
+            return "Expresividad %d/5 · %s (~%d palabras por sección). Clic o arrastrá para cambiar" % (level, name, words)
         if button == "coord:brief":
             return "Perfil de pre-instrucciones del pensador · " + self.coord_state.brief_label
         if button and button.startswith("coord:"):
@@ -1325,6 +1529,9 @@ class App:
 
     # ------------------------------------------------------------------ panel
     def _panel_dimensions(self, row_count, scale):
+        if self._diagnosis_key:
+            w, h = views.diagnosis_geometry(scale)
+            return w, h, views.M*scale
         if self.reset_panel:
             w, h = views.reset_geometry(len(self.resets), scale)
             return w, h, views.M*scale
@@ -1416,14 +1623,19 @@ class App:
         if phase < 1:
             self._fast_wave_after = self.root.after(16, self._paint_fast_wave, started)
 
-    def render_panel(self, present=True, capture=False):
+    def render_panel(self, present=True, capture=False, *, sidebar_target=False):
         # Eventos leave/move encolados antes de hide nunca deben resucitar la ventana.
-        if not self.panel_open:
+        if not self.panel_open or (self._sidebar_resize is not None and not sidebar_target):
             return
         rows = self.view_rows()
+        detail_row = self._diagnosis_row()
+        if self._diagnosis_key and detail_row is None:
+            self._diagnosis_key = None
+        has_codex = any(ui.kind_of(row['account']) == 'codex' for row in rows)
         now = time.time()
         previous_fast = self._fast_mode
-        if self.reset_panel:
+        max_w, max_h = (length - 16*self.dpi for length in self.screen())
+        if not detail_row and self.reset_panel:
             account = self._reset_account
             reset_rows = rows
             if account is not None:
@@ -1432,24 +1644,47 @@ class App:
                 if not reset_rows:
                     reset_rows = [{"account": account, "data": {}}]
             _, self.resets = views.banked_resets(reset_rows, now)
+        elif not detail_row:
+            capacity = views.panel_capacity(max_h, self.u)
+            pages = max(1, (len(rows)+capacity-1)//capacity)
+            self._provider_page = min(self._provider_page, pages-1)
+            start = self._provider_page*capacity
+            rows = rows[start:start+capacity]
         width, height, _ = self._panel_dimensions(len(rows), self.u)
-        max_w, max_h = (length - 16*self.dpi for length in self.screen())
         self.panel_u = self.u*min(1, max_w/width, max_h/height)
         width, height, margin = self._panel_dimensions(len(rows), self.panel_u)
         x, y = self.panel_xy(width, height, margin)
-        if capture or (self._backdrop is not None and self._backdrop.size != (width, height)):
+        if capture or (self._backdrop is not None and (self._backdrop.size != (width, height)
+                                                      or self._backdrop_xy != (int(x), int(y)))):
             self._capture_backdrop(x, y, width, height)
         backdrop = self._backdrop if self._backdrop is not None and self._backdrop.size == (width, height) else None
         theme = self.t
         if backdrop is not None:
             theme = dict(theme, panel_bg=ui.with_alpha(theme['panel_bg'], round(150+54*self.opacity)))
         self._panel_alpha = 255 if backdrop is not None else self._surface_alpha
-        if self.reset_panel:
+        if detail_row:
+            key = self._diagnosis_key
+            retry_at = max(((detail_row['data'].get(win) or {}).get('retry_at') or 0
+                            for win, _ in views.usage_windows(detail_row)), default=0)
+            points = self._monitor.history(detail_row, self.rows, self._ledger(),
+                                           now-self._history_days*quota_monitor.DAY) if self._history_days else None
+            img, self.panel_hits, self.panel_m, controls = views.diagnosis_panel(
+                detail_row, theme, self.panel_u, now, self._monitor.state.get(key, {}),
+                key == self._active_refresh or key in self._retry_queue,
+                points, self._history_days, self._history_series,
+                now < retry_at or time.monotonic() < self._retry_until.get(key, 0))
+        elif self.reset_panel:
             img, self.panel_hits, self.panel_m, controls = views.reset_panel(
                 self.resets, theme, self.panel_u, self.motion, account.get("name", "Codex") if account else None)
         else:
             if not self._fast_pending:
                 self._fast_mode = codex_speed.fast_enabled()
+            if self._claude_login_task:
+                _, home = self._claude_login_task
+                rows = [dict(row, data=dict(row['data'], claude_action='waiting'))
+                        if row['account'].get('type') == 'claude_exact'
+                        and claude_connection.config_dir(row['account'].get('claude_dir')) == home
+                        else row for row in rows]
             self._panel_accounts = [row["account"] for row in rows]
             controls = {}
             img, self.panel_hits, self.panel_m = views.panel(
@@ -1459,7 +1694,8 @@ class App:
                 mode_selection=self._mode_position(), pending_mode=self._coord_saving_mode,
                 comm_reveal=self._comm_progress, comm_layout=self._comm_open or self._comm_slide is not None,
                 expr_position=self._expr_position(), fast_mode=self._fast_mode, fast_pending=self._fast_pending,
-                coord_rules=self._coord_rules_status, coord_applying=self._coord_applying)
+                coord_rules=self._coord_rules_status, coord_applying=self._coord_applying,
+                has_codex=has_codex, page=self._provider_page, pages=pages)
         if backdrop is not None:
             img = views.with_backdrop(img, backdrop, self.panel_m, theme['panel_r'] * self.panel_u)
         elif self.style != 'win11':
@@ -1476,7 +1712,7 @@ class App:
         return x, y
 
     def _paint_panel_controls(self, present=True, x=None, y=None):
-        if not self.panel_open or self._panel_controls is None:
+        if not self.panel_open or self._panel_controls is None or (present and self._sidebar_resize is not None):
             return
         for pos, tile in self._panel_controls.patches(
                 self._panel_hot, self.hover_btn, self.press_btn, self.press_amount):
@@ -1485,28 +1721,49 @@ class App:
                            if name in self._panel_controls.buttons}
         if self._comm_slide:
             self._paint_drawer()
-        if self._refresh_spin_at is not None and 'refresh' in self._panel_controls.buttons:
-            progress = min(1., (time.monotonic()-self._refresh_spin_at)*1000/REFRESH_SPIN_MS)
-            pos, tile = self._panel_controls.tile('refresh', self.hover_btn == 'refresh',
-                                                  self.press_amount if self.press_btn == 'refresh' else 0,
-                                                  rotation=360*ui.ease_out(progress))
+        if coord_views.EXPRESSION in self._panel_controls.buttons:
+            hovered = self.hover_btn or ''
+            active_level = int(hovered[-1]) if hovered.startswith('coord:expr:') and self._expr_drag is None else None
+            pos, tile = self._panel_controls.tile(coord_views.EXPRESSION, False, 0, position=self._expr_position(),
+                                                  active_level=active_level, chip_hover=hovered == 'coord:brief',
+                                                  chip_press=self.press_amount if self.press_btn == 'coord:brief' else 0)
             self.panel.patch_image(pos, tile)
-            if progress >= 1:
-                self._refresh_spin_at = None
+        for key, (started, duration, degrees, _) in self._header_spins.items():
+            if key in self._panel_controls.buttons:
+                progress = min(1., (time.monotonic()-started)*1000/duration)
+                pos, tile = self._panel_controls.tile(key, self.hover_btn == key,
+                                                      self.press_amount if self.press_btn == key else 0,
+                                                      rotation=degrees*ui.ease_out(progress))
+                self.panel.patch_image(pos, tile)
         if present and not self.anim:
             self.panel.update(x, y, self._panel_alpha)
 
-    def _spin_refresh(self):
-        if self.motion and self._refresh_spin_after is None:
-            self._refresh_spin_at = time.monotonic()
-            self._refresh_spin_frame()
+    def _spin_header(self, button, action=None):
+        if not self.motion:
+            if action:
+                action()
+            return
+        if button in self._header_spins:
+            return
+        duration, degrees = (REFRESH_SPIN_MS, 360) if button == 'refresh' else (GEAR_SPIN_MS, 90)
+        self._header_spins[button] = (time.monotonic(), duration, degrees, action)
+        if self._header_spin_after is None:
+            self._header_spin_frame()
 
-    def _refresh_spin_frame(self):
-        self._refresh_spin_after = None
-        if self.panel_open and self._refresh_spin_at is not None:
-            self._paint_panel_controls()
-            if self._refresh_spin_at is not None:
-                self._refresh_spin_after = self.root.after(16, self._refresh_spin_frame)
+    def _header_spin_frame(self):
+        self._header_spin_after = None
+        if not self.panel_open or not self._header_spins:
+            return
+        self._paint_panel_controls()
+        now = time.monotonic()
+        finished = [key for key, (started, duration, _, _) in self._header_spins.items()
+                    if (now-started)*1000 >= duration]
+        actions = [self._header_spins.pop(key)[3] for key in finished]
+        if self._header_spins:
+            self._header_spin_after = self.root.after(16, self._header_spin_frame)
+        for action in actions:
+            if action:
+                action()
 
     def panel_xy(self, w, h, m):
         sw, sh = self.screen()
@@ -1549,18 +1806,21 @@ class App:
         if not self.panel_open:
             return
         self.panel_open = False
+        self._diagnosis_key = None
+        self._sidebar_resize = None
         self._hide_panel_tip()
         self._panel_controls = None
+        self._expr_drag = self._expr_preview = None
         self.hover_btn = self.press_btn = self._press_origin = None
         self.uit.watch_outside(False)
         self._cancel_anim()
         if self._press_after is not None:
             self.root.after_cancel(self._press_after)
             self._press_after = None
-        self._refresh_spin_at = None
-        if self._refresh_spin_after is not None:
-            self.root.after_cancel(self._refresh_spin_after)
-            self._refresh_spin_after = None
+        self._header_spins.clear()
+        if self._header_spin_after is not None:
+            self.root.after_cancel(self._header_spin_after)
+            self._header_spin_after = None
         if instant or not self.panel.visible:
             self.panel.hide()
             self._backdrop = None
@@ -1583,7 +1843,8 @@ class App:
         self.anim = None
 
     def _capture_backdrop(self, x, y, width, height):
-        self._backdrop = None
+        previous, previous_xy = self._backdrop, self._backdrop_xy
+        self._backdrop = self._backdrop_xy = None
         if self.style != 'win11' or not self.blur_radius:
             return
         from PIL import ImageGrab, ImageFilter
@@ -1594,6 +1855,9 @@ class App:
                                    all_screens=True)
             self._backdrop = image.filter(ImageFilter.GaussianBlur(self.blur_radius)).crop(
                 (pad, pad, pad+width, pad+height)).convert('RGBA')
+            if self.panel.visible and previous is not None and previous_xy is not None:
+                self._backdrop.paste(previous, (previous_xy[0]-x, previous_xy[1]-y))
+            self._backdrop_xy = (x, y)
         except OSError as exc:
             print('Sin desenfoque de fondo:', exc, file=sys.stderr)
 
@@ -1623,14 +1887,27 @@ class App:
                 self._start_fast_wave()
 
     def panel_event(self, kind, x, y):
-        if not self.panel_open or isinstance(self.coord_dialog, coord_install.InstallDialog):
+        if (not self.panel_open or self._sidebar_resize is not None or
+                isinstance(self.coord_dialog, coord_install.InstallDialog)):
             return
         btn = None
         for name, (x1, y1, x2, y2) in self.panel_hits.items():
             if x1 <= x <= x2 and y1 <= y <= y2:
                 btn = name
+        if self._expression_event(kind, x, btn):
+            return
         account = self._panel_accounts[int(btn.removeprefix("resets:"))] if btn and btn.startswith("resets:") else None
-        origin = (btn, views.reset_account_key(account)) if account is not None else btn
+        claude_action = None
+        diagnosis = None
+        if btn and btn.startswith('diagnosis:'):
+            diagnosis = self._panel_accounts[int(btn.split(':')[1])]
+        if btn and btn.startswith('claude:'):
+            _, action, index = btn.split(':')
+            profile = self._panel_accounts[int(index)].get('claude_dir')
+            claude_action = action, claude_connection.config_dir(profile)
+        origin = ((btn, views.reset_account_key(account)) if account is not None
+                  else (btn, claude_action[1]) if claude_action else
+                  (btn, core.row_key(diagnosis)) if diagnosis is not None else btn)
         if kind == 'down':
             self._hide_panel_tip()
             self._press_origin = origin
@@ -1658,6 +1935,10 @@ class App:
                 return
             if btn == "close":
                 self.close_panel(instant=True)
+            elif diagnosis is not None:
+                self._open_diagnosis(diagnosis)
+            elif btn and btn.startswith('diag:'):
+                self._diagnosis_action(btn)
             elif btn == "back":
                 self.close_panel(instant=True)
                 self.reset_panel = False
@@ -1665,21 +1946,28 @@ class App:
                 self.open_panel()
             elif account is not None:
                 self._toggle_resets(account)
+            elif claude_action:
+                self._claude_action(*claude_action)
+            elif btn in ('page:prev', 'page:next'):
+                self._provider_page += 1 if btn == 'page:next' else -1
+                self.render_panel()
             elif btn == "refresh":
-                self._spin_refresh()
+                self._spin_header('refresh')
                 self.refresh()
             elif btn == coord_views.APPLY:
                 self._apply_coord_rules()
             elif btn == views.FAST_TOGGLE:
                 self._toggle_fast()
             elif btn == "settings":
-                Settings(self)
+                self._spin_header('settings', lambda: Settings(self))
             elif btn == "coord:panel":
                 self._toggle_coord()
             elif btn == coord_views.INSTALL:
                 self._coord_install()
-            elif btn == "coord:settings":
-                self._coord_settings()
+            elif btn == coord_views.ROLES:
+                self._coord_roles()
+            elif btn == coord_views.FOLDERS:
+                self._coord_folders()
             elif btn == "coord:communication":
                 self._toggle_communication()
             elif btn and btn.startswith("coord:task:"):
@@ -1687,10 +1975,6 @@ class App:
             elif btn and btn.startswith("coord:profile:"):
                 _, _, role, agent = btn.split(":")
                 self._coord_profile(role, agent)
-            elif btn and btn.startswith("coord:expr:"):
-                level = int(btn.rsplit(":", 1)[1])
-                if level != round(self._expr_position()):
-                    self._set_expressiveness(level)
             elif btn == "coord:brief":
                 self._coord_brief()
             elif btn and btn.startswith("coord:"):
@@ -1700,6 +1984,229 @@ class App:
         elif kind == "rup":
             self._hide_panel_tip()
             self.show_menu()
+
+    def _connect_claude_statusline(self, home):
+        here = Path(__file__).resolve().parent
+        python = Path(sys.executable)
+        if python.name.lower() == 'pythonw.exe':
+            python = python.with_name('python.exe')
+        return claude_connection.set_statusline(home, python, here / 'claude_statusline.py', core.CONFIG_DIR)
+
+    def _diagnosis_row(self):
+        if self._diagnosis_key:
+            return next((r for r in self.view_rows() if core.row_key(r['account']) == self._diagnosis_key), None)
+        return None
+
+    def _refresh_detail(self):
+        if self.panel_open and self._diagnosis_key and not self.anim:
+            self.render_panel()
+
+    def _open_diagnosis(self, account):
+        self._diagnosis_key = core.row_key(account)
+        self._history_days = self._history_series = 0
+        self.reset_panel, self._reset_account = False, None
+        self._hide_panel_tip()
+        if self.panel_open:
+            self._cancel_anim()
+            self.render_panel()
+        else:
+            self.open_panel()
+
+    def _diagnosis_action(self, button):
+        row = self._diagnosis_row()
+        if row is None:
+            return
+        account = row['account']
+        if button == 'diag:back':
+            if self._history_days:
+                self._history_days = 0
+            else:
+                self._diagnosis_key = None
+        elif button == 'diag:retry':
+            self.refresh(account)
+            return
+        elif button == 'diag:claude':
+            if action := row['data'].get('claude_action'):
+                self._claude_action(action, claude_connection.config_dir(account.get('claude_dir')))
+            return
+        elif button == 'diag:alerts':
+            self._quota_alert_dialog(row)
+            return
+        elif button == 'diag:history':
+            self._history_days, self._history_series = 1, 0
+        elif button == 'diag:series':
+            self._history_series += 1
+        elif button.startswith('diag:range:'):
+            self._history_days, self._history_series = int(button.rsplit(':', 1)[1]), 0
+        self.render_panel()
+
+    def _quota_alert_dialog(self, row):
+        from tkinter import messagebox
+        key = core.row_key(row['account'])
+        previous = (self.cfg.get('quota_alerts') or {}).get(key, {})
+        window = tk.Toplevel(self.root)
+        window.title('Avisos · ' + row['account']['name'])
+        window.resizable(False, False)
+        body = ttk.Frame(window, padding=16)
+        body.pack(fill='both')
+        ttk.Label(body, text='Avisos de Windows por ventana').grid(row=0, column=0, columnspan=4, sticky='w', pady=(0, 10))
+        controls = {}
+        for index, (win, label) in enumerate(views.usage_windows(row), 1):
+            pref = previous.get(win, {})
+            low = tk.BooleanVar(window, pref.get('low', False))
+            renew = tk.BooleanVar(window, pref.get('renew', False))
+            threshold = tk.StringVar(window, str(pref.get('threshold', 15)))
+            controls[win] = low, renew, threshold
+            ttk.Label(body, text=label).grid(row=index, column=0, sticky='w', padx=(0, 10))
+            ttk.Checkbutton(body, text='Cuota baja (%)', variable=low).grid(row=index, column=1, sticky='w')
+            ttk.Spinbox(body, from_=1, to=99, width=4, textvariable=threshold).grid(row=index, column=2, padx=6)
+            ttk.Checkbutton(body, text='Renovación', variable=renew).grid(row=index, column=3, sticky='w')
+
+        def save():
+            settings = {}
+            for win, (low, renew, threshold) in controls.items():
+                value = threshold.get().strip()
+                if not (value.isdecimal() and len(value) <= 2 and 1 <= int(value) <= 99):
+                    messagebox.showerror('Avisos', 'Ingresá un umbral de 1 a 99 %.', parent=window)
+                    return
+                settings[win] = {'low': low.get(), 'renew': renew.get(), 'threshold': int(value)}
+            alerts = dict(self.cfg.get('quota_alerts') or {})
+            alerts[key] = settings
+            self.set_cfg(quota_alerts=alerts)
+            window.destroy()
+
+        ttk.Button(body, text='Guardar', command=save).grid(row=len(controls)+1, column=3, sticky='e', pady=(12, 0))
+        window.bind('<Escape>', lambda _: window.destroy())
+
+    def _order_pill(self):
+        window = tk.Toplevel(self.root)
+        window.title('Ordenar píldora')
+        body = ttk.Frame(window, padding=16)
+        body.pack(fill='both', expand=True)
+        rows = quota_monitor.ordered(self.view_rows(), self.cfg)
+        favorites = set(self.cfg.get('bar_favorites') or ())
+        hidden = set(self.cfg.get('hidden_bar_providers') or ())
+        listing = tk.Listbox(body, width=44, height=min(14, max(4, len(rows))), exportselection=False)
+        listing.grid(row=0, column=0, rowspan=4, sticky='nsew')
+        scrollbar = ttk.Scrollbar(body, command=listing.yview)
+        scrollbar.grid(row=0, column=1, rowspan=4, sticky='ns')
+        listing.configure(yscrollcommand=scrollbar.set)
+        body.rowconfigure(3, weight=1)
+        body.columnconfigure(0, weight=1)
+
+        def draw(index):
+            listing.delete(0, 'end')
+            for row in rows:
+                account = row['account']
+                key = core.row_key(account)
+                mark = '★ ' if key in favorites else '   '
+                suffix = ' · Oculta' if core.provider_id(account) in hidden else ''
+                listing.insert('end', mark + account['name'] + suffix)
+            if rows:
+                listing.selection_set(index)
+                listing.see(index)
+
+        def change(step=0):
+            if not listing.curselection():
+                return
+            index = listing.curselection()[0]
+            row = rows[index]
+            key = core.row_key(row['account'])
+            if not step:
+                favorites.symmetric_difference_update((key,))
+                rows.sort(key=lambda item: core.row_key(item['account']) not in favorites)
+            else:
+                other = index+step
+                if 0 <= other < len(rows) and ((key in favorites) ==
+                                              (core.row_key(rows[other]['account']) in favorites)):
+                    rows[index], rows[other] = rows[other], row
+            draw(rows.index(row))
+
+        def save():
+            order = [core.row_key(r['account']) for r in rows]
+            order.extend(key for key in self.cfg.get('bar_account_order', []) if key not in order)
+            self.set_cfg(bar_account_order=order, bar_favorites=sorted(favorites))
+            self.hover = None
+            self.hide_tip()
+            self.render_pill()
+            self.update_tray()
+            window.destroy()
+
+        for i, (label, command) in enumerate((('Fijar / quitar', change), ('Subir', lambda: change(-1)),
+                                              ('Bajar', lambda: change(1)), ('Guardar', save))):
+            ttk.Button(body, text=label, command=command).grid(row=i, column=2, sticky='new', padx=(8, 0), pady=(0, 4))
+        draw(0)
+        window.bind('<Escape>', lambda _: window.destroy())
+
+    def _refresh_claude(self, home):
+        rows = [r['account'] for r in self.view_rows() if r['account'].get('type') == 'claude_exact'
+                and claude_connection.config_dir(r['account'].get('claude_dir')) == home]
+        for account in rows:
+            self.refresh(account, force=False)
+
+    def _claude_action(self, action, home):
+        from tkinter import messagebox
+
+        if action == 'desktop':
+            messagebox.showinfo('Actualizar uso de Claude Desktop',
+                                'En Claude Desktop, abrí la pestaña Code y hacé clic en el indicador de uso '
+                                'debajo del cuadro de mensaje. Si Desktop te pide iniciar sesión, hacelo ahí.\n\n'
+                                'Límites IA lee los datos que Desktop guarda y se actualiza automáticamente.',
+                                parent=self.root)
+            self._refresh_claude(home)
+            return
+        if action == 'install':
+            import webbrowser
+            webbrowser.open('https://code.claude.com/docs/en/setup')
+            return
+        if action in ('setup', 'custom'):
+            try:
+                state = self._connect_claude_statusline(home) if action == 'setup' else 'custom'
+            except OSError:
+                messagebox.showerror('Claude Code', 'No se pudo guardar la conexión. Revisá el acceso a settings.json.',
+                                     parent=self.root)
+                return
+            if state == 'custom':
+                messagebox.showinfo('Claude Code',
+                                    'Tu perfil usa una configuración de barra de estado. Para conectarlo, agregá '
+                                    'claude_statusline.py a tu barra o seleccioná la de Límites IA en ese perfil.',
+                                    parent=self.root)
+            else:
+                self._refresh_claude(home)
+            return
+        if self._claude_login_task:
+            return
+        exe = claude_connection.cli_exe()
+        if not exe:
+            self._claude_action('install', home)
+            return
+        args = ['auth', 'login'] if action == 'login' else []
+        try:
+            process = subprocess.Popen([exe, *args], env=claude_connection.cli_env(home), cwd=Path.home(),
+                                       creationflags=subprocess.CREATE_NEW_CONSOLE)
+        except OSError:
+            messagebox.showerror('Claude Code', 'No se pudo abrir Claude Code. Podés iniciar sesión con /login '
+                                 'desde tu propia terminal.', parent=self.root)
+            return
+        if action == 'login':
+            self._claude_login_task = process, home
+            if self.panel_open and not self.anim:
+                self.render_panel()
+            self.root.after(700, self._wait_claude_login)
+
+    def _wait_claude_login(self):
+        process, home = self._claude_login_task
+        result = process.poll()
+        if result is None:
+            self.root.after(700, self._wait_claude_login)
+            return
+        self._claude_login_task = None
+        if result == 0:
+            try:
+                self._connect_claude_statusline(home)
+            except OSError:
+                pass
+        self._refresh_claude(home)
 
     def _button_feedback(self, btn, target):
         if self._press_after is not None:
@@ -1747,6 +2254,10 @@ class App:
         styles = [("item", "style:" + k, label, self.style == k) for k, label in views.STYLES]
         layouts = [("item", "layout:horizontal", "Horizontal (en la barra de tareas)", self.layout == "horizontal"),
                    ("item", "layout:vertical", "Vertical (tarjeta)", self.layout == "vertical")]
+        detected = {core.provider_id(row['account']) for row in self.view_rows()}
+        hidden = set(self.cfg.get('hidden_bar_providers') or ())
+        bar_providers = [('item', 'bar_provider:'+key, label, key not in hidden)
+                         for key, label in core.BAR_PROVIDERS.items() if key in detected]
         manual = [("item", "manual:%d" % i, a["name"], False)
                   for i, a in enumerate(self.cfg["accounts"]) if a.get("type") == "manual"]
         e = [("item", "toggle", "Mostrar / ocultar panel", False), ("item", "refresh", "Actualizar ahora", False),
@@ -1757,6 +2268,9 @@ class App:
              ("sub", "Tamaño", sizes)]
         if self.style == 'win11':
             e += [("sub", "Opacidad", ops), ("sub", "Desenfoque del panel (Windows 11)", blurs)]
+        if bar_providers:
+            e.append(('sub', 'Mostrar en la barra', bar_providers))
+            e.append(('item', 'order_pill', 'Ordenar píldora…', False))
         e += [("item", "dock", "Anclar a la barra de tareas", self.dock),
              ("item", "bubble", "Mostrar píldora", self.show_bubble),
              ("item", "pill_coordinator", "Mostrar Coordinador", self.show_pill_coordinator),
@@ -1784,6 +2298,18 @@ class App:
                 self.toggle_panel()
         elif c == "refresh":
             self.refresh()
+        elif c == 'order_pill':
+            self._order_pill()
+        elif c.startswith('bar_provider:'):
+            key = c.removeprefix('bar_provider:')
+            if key in core.BAR_PROVIDERS:
+                hidden = set(self.cfg.get('hidden_bar_providers') or ())
+                hidden.symmetric_difference_update((key,))
+                self.set_cfg(hidden_bar_providers=sorted(hidden))
+                self.hover = None
+                self.hide_tip()
+                self.render_pill()
+                self.update_tray()
         elif c == "coord_panel":
             if not self.panel_open or not self.coord_side or self.reset_panel:
                 self._toggle_coord()
@@ -1851,9 +2377,8 @@ class App:
         elif c.startswith("manual:"):
             ManualDialog(self, self.cfg["accounts"][int(c[7:])])
         elif c == "claude_login":
-            subprocess.Popen(["powershell", "-NoExit", "-Command",
-                              "Write-Host 'Iniciá sesión en Claude (se abre el navegador)' -ForegroundColor Cyan; "
-                              "claude auth login"], creationflags=0x00000010)
+            account = next((a for a in self.cfg['accounts'] if a.get('type') == 'claude_exact' and not a.get('hidden')), {})
+            self._claude_action('login', claude_connection.config_dir(account.get('claude_dir')))
         elif c.startswith("codex_login:"):
             script = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "codex-login.ps1")
             subprocess.Popen(["powershell", "-NoExit", "-ExecutionPolicy", "Bypass", "-File", script, c[12:]],
@@ -1872,13 +2397,12 @@ class App:
         if not self.tray:
             return
         levels, tip = [], ["Límites IA"]
-        for r in self.rows:
+        rows = self.bar_rows() if self._rows_loaded else ()
+        for r in rows:
             f = views.worst(r)
             c = views.level(views.theme("oscuro"), f)
             levels.append((f, tuple(c[:3])))
-            f5, fw = views.free_of(r, "5h"), views.free_of(r, "week")
-            tip.append("%s %s/%s" % (views.short_name(r["account"]["name"])[:18],
-                                     "—" if f5 is None else "%d%%" % f5, "—" if fw is None else "%d%%" % fw))
+            tip.append(views.short_name(r['account']['name'])[:18] + ' ' + views.usage_summary(r))
         sig = tuple((None if v is None else round(v / 5), c) for v, c in levels)
         reload_icon = sig != self._icon_sig
         if reload_icon:

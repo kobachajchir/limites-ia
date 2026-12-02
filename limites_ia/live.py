@@ -13,6 +13,7 @@ app está cerrada (y considerar los reinicios que ya pasaron).
 import datetime as _dt
 import glob
 import json
+import math
 import os
 import re
 import shutil
@@ -21,8 +22,9 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 
-from . import core
+from . import claude_connection, core
 
 STATE_FILE = os.path.join(core.CONFIG_DIR, "state.json")
 CLAUDE_SNAPSHOT = os.path.join(core.CONFIG_DIR, "claude_rate_limits.json")
@@ -62,12 +64,14 @@ def _window(used, reset, ts, span, source="exacto", detail="", now=None):
     now = now or time.time()
     if used is None:
         return core._empty(source if source != "exacto" else "sin datos", detail)
+    observed = {}
     if reset and reset <= now:
+        observed = {"observed_pct": float(used), "observed_reset": reset, "observed_detail": detail}
         used, detail = 0.0, "reiniciado"
         while reset <= now:
             reset += span
     return {"used_pct": max(0.0, min(100.0, float(used))), "resets_at": reset, "source": source,
-            "updated_at": ts, "detail": detail}
+            "updated_at": ts, "detail": detail, **observed}
 
 
 # ------------------------------------------------------------------ Codex en vivo
@@ -82,7 +86,8 @@ def codex_rate_limits(codex_home, timeout=20, with_account=False):
     con with_account=True devuelve (dict|None, account|None, error|None)."""
     exe = codex_exe()
     if not exe:
-        return None, "no encuentro codex"
+        msg = "no encuentro codex"
+        return (None, None, msg) if with_account else (None, msg)
     home = os.path.expanduser(codex_home or "~/.codex")
     if not os.path.isfile(os.path.join(home, "auth.json")):
         msg = "sin sesión en %s" % os.path.basename(home)
@@ -173,11 +178,16 @@ def _banked_resets(response):
             "account_key": account if isinstance(account, str) else None}
 
 
+def _codex_problem(error):
+    return error if error and not error.startswith(("sin sesión", "no encuentro codex")) else None
+
+
 def codex_live_usage(account, now=None):
     now = now or time.time()
     home = account.get("codex_home") or "~/.codex"
     key = "codex:" + os.path.normcase(os.path.expanduser(home))
     res, err = codex_rate_limits(home)
+    problem = _codex_problem(err) if not res else None
     if res:
         rl = (res.get("rateLimitsByLimitId") or {}).get("codex") or res.get("rateLimits") or {}
         snap = {"ts": now, "plan": rl.get("planType"), "rl": rl,
@@ -189,7 +199,7 @@ def codex_live_usage(account, now=None):
             msg = err or "sin datos"
             if "sin sesión" in msg:
                 msg += " · ver manual (codex login)"
-            return {"5h": core._empty(detail=msg), "week": core._empty(detail=msg)}
+            return {win: core._empty("error" if problem else "sin datos", msg) for win in ("5h", "week")}
     rl, ts = snap["rl"], snap["ts"]
     stale = "" if res else "último dato · %s" % (err or "sin conexión")
     out = {}
@@ -197,9 +207,11 @@ def codex_live_usage(account, now=None):
         w = rl.get(k) or {}
         if not w:
             out[name] = core._empty(detail="este plan no tiene límite " + ("de 5 h" if name == "5h" else "semanal"))
-            continue
-        out[name] = _window(w.get("usedPercent"), w.get("resetsAt"), ts,
-                            (w.get("windowDurationMins") or span // 60) * 60, detail=stale, now=now)
+        else:
+            out[name] = _window(w.get("usedPercent"), w.get("resetsAt"), ts,
+                                (w.get("windowDurationMins") or span // 60) * 60, detail=stale, now=now)
+        if problem:
+            out[name]["problem"] = problem
     out["plan"] = snap.get("plan")
     if res:
         out["banked_resets"] = _banked_resets(res)
@@ -279,8 +291,8 @@ def antigravity_snapshot(now=None):
             break
         except (urllib.error.URLError, OSError, ValueError):
             continue
-    if not data:
-        return None
+    if not isinstance(data, dict) or not isinstance(data.get("response"), dict):
+        raise ValueError("Antigravity no respondió con datos de cuota")
     groups = {}
     for g in (data.get("response") or {}).get("groups") or []:
         name = (g.get("displayName") or "").lower()
@@ -298,69 +310,113 @@ def antigravity_snapshot(now=None):
 
 def antigravity_usage(account, now=None):
     now = now or time.time()
+    problem = None
     try:
         snap = antigravity_snapshot(now)
         live = snap is not None
     except Exception:
         snap, live = None, False
+        problem = "No se pudieron leer los límites de Antigravity"
     if not snap:
         snap = _load_state().get("antigravity")
     if not snap:
-        msg = "abrí Antigravity una vez"
-        return {"5h": core._empty(detail=msg), "week": core._empty(detail=msg)}
+        msg = problem or "abrí Antigravity una vez"
+        return {win: core._empty("error" if problem else "sin datos", msg) for win in ("5h", "week")}
     g = (snap.get("groups") or {}).get(account.get("group") or "gemini") or {}
-    detail = "" if live else "Antigravity cerrado · último dato"
+    detail = "" if live else "último dato de Antigravity"
     out = {}
     for win, span in (("5h", core.H5), ("week", core.WEEK)):
         w = g.get(win)
         if not w:
             out[win] = core._empty(detail="sin este límite")
-            continue
-        # sin resetTime y 100% libre = ventana sin usar todavía
-        out[win] = _window(w["used"], w["reset"], snap["ts"], span, detail=detail, now=now)
+        else:
+            # sin resetTime y 100% libre = ventana sin usar todavía
+            out[win] = _window(w["used"], w["reset"], snap["ts"], span, detail=detail, now=now)
+        if problem:
+            out[win]["problem"] = problem
     return out
 
 
 # ------------------------------------------------------------------ Claude exacto
 def claude_usage(account, now=None):
-    """Exacto: 1) endpoint de uso (si está activado y hay login del CLI), 2) barra de estado de
-    Claude Code, 3) el más reciente guardado. Si no hay nada, estimado por tokens."""
+    """Prefiere la statusline reciente y, para la cuenta predeterminada, el historial de Desktop."""
     now = now or time.time()
-    est = core.claude_usage(account, now)
-    cands = []
-    api_err = None
-    if account.get("use_api", True):
-        snap_api, api_err = claude_api_snapshot(account, now)
-        cands.append(snap_api or _load_state().get("claude_api"))
-    cands.append(core._read_json(CLAUDE_SNAPSHOT))
-    cands = [c for c in cands if c and c.get("ts")]
-    snap = max(cands, key=lambda c: c["ts"]) if cands else None
-    if not snap or account.get("exact") is False:
-        # Sin dato exacto: una estimación SIN calibrar sólo confunde (puede marcar 0% libre).
-        for win, w in est.items():
-            if not account.get("calibrated_" + win):
-                est[win] = core._empty("sin datos", api_err or "iniciá sesión en el Claude CLI")
-            elif api_err:
-                w["detail"] = api_err
-        for w in est.values():
-            w["detail"] = (w.get("detail") or "") or "conectá Claude (manual)"
-        return est
-    out = {}
-    for win, key, span in (("5h", "five_hour", core.H5), ("week", "seven_day", core.WEEK)):
-        w = snap.get(key)
-        if not w or w.get("used_percentage") is None:
-            out[win] = est[win]
-            continue
-        stale = "último dato" + (" · " + api_err if api_err else "") if now - snap["ts"] > 900 else ""
-        out[win] = _window(w["used_percentage"], _iso(w.get("resets_at")), snap.get("ts"), span,
-                           detail=stale, now=now)
-        # autocalibrar la estimación para cuando no haya barra de estado activa
-        units = est[win].get("units") or 0
-        pct = float(w["used_percentage"])
-        if pct >= 5 and units > 0 and out[win]["detail"] != "reiniciado":
-            account["limit_5h" if win == "5h" else "limit_week"] = int(units * 100 / pct)
-            account["calibrated_" + win] = now
+    windows = (("5h", "five_hour", core.H5), ("week", "seven_day", core.WEEK))
+    exact = account.get("exact") is not False
+    profile = account.get("claude_dir")
+    home = claude_connection.config_dir(profile)
+    status = core._read_json(CLAUDE_SNAPSHOT) or {}
+    source = status.get('claude_dir') if isinstance(status, dict) else None
+    observed = {}
+    if exact and isinstance(source, str) and Path(source).expanduser().resolve() == home:
+        for win, key, span in windows:
+            reading = _claude_window(status, key, now, max_age=span)
+            if reading:
+                ts, pct, reset = reading
+                detail = 'último dato de Claude Code' if now-ts > 180 else ''
+                observed[win] = _window(pct, reset, ts, span, detail=detail, now=now)
+    fresh = any(now-row['updated_at'] <= 180 for row in observed.values())
+    action = None
+    if not exact:
+        detail = 'Estimación de Claude sin calibrar'
+    elif fresh:
+        detail = 'Claude Code todavía no informó esta ventana'
+    else:
+        default_profile = home == (Path.home() / '.claude').resolve()
+        desktop, readings = claude_connection.desktop_usage(now) if default_profile else (False, {})
+        if desktop:
+            observed = readings or observed
+            detail = 'Abrí el indicador de uso en Claude Desktop'
+            if len(readings) < len(windows) or any(now-row['updated_at'] > 180 for row in readings.values()):
+                action = 'desktop'
+        else:
+            auth = claude_connection.auth_status(home)
+            statusline = claude_connection.statusline_kind(home)
+            if auth == 'login':
+                action, detail = 'login', 'Iniciá sesión en Claude Code'
+            elif auth == 'missing':
+                action, detail = 'install', 'Instalá Claude Code para conectar su uso'
+            elif auth == 'api':
+                detail = 'Esta conexión de Claude no informa cuota de suscripción'
+            elif statusline == 'missing':
+                action, detail = 'setup', 'Conectá la barra de estado de Claude Code'
+            elif statusline == 'custom':
+                action, detail = 'custom', 'La barra de estado de Claude Code es personalizada'
+            else:
+                action, detail = 'open', 'Esperando una lectura nueva de Claude Code'
+    out = dict(observed)
+    estimates = None
+    for win, _, _ in windows:
+        if win not in out:
+            if account.get('calibrated_' + win):
+                if estimates is None:
+                    estimates = core.claude_usage(dict(account, claude_dir=str(home)), now)
+                out[win] = estimates[win]
+            else:
+                out[win] = core._empty('error' if action == 'login' else 'sin datos', detail)
+        if action == 'login':
+            out[win]['problem'] = detail
+    if action:
+        out['claude_action'] = action
     return out
+
+
+def _claude_window(snap, key, now, max_age):
+    if not isinstance(snap, dict) or not isinstance(snap.get(key), dict):
+        return None
+    entry = snap[key]
+    try:
+        ts, pct = float(snap['ts']), float(entry['used_percentage'])
+    except (KeyError, ValueError, TypeError):
+        return None
+    reset = _iso(entry.get('resets_at'))
+    if not (-60 <= now-ts <= max_age and math.isfinite(pct) and 0 <= pct <= 100):
+        return None
+    if reset is not None and (not math.isfinite(reset) or reset <= now):
+        return None
+    if reset is None and now-ts > 180:
+        return None
+    return ts, pct, reset
 
 
 # ------------------------------------------------------------------ Codex: todos los workspaces
@@ -387,19 +443,20 @@ def _ws_default_name(plan, wsname):
     return "Personal"
 
 
-def codex_workspaces_rows(account, now=None):
+def codex_workspaces_rows(account, now=None, *, workspace=None, only_home=None):
     """Una fila por workspace de Codex conocido. El activo (en cada CODEX_HOME) va en vivo;
     los demás muestran su último dato, guardado cuando estuvieron activos."""
     now = now or time.time()
     st = _load_state().get("codex_ws") or {}
     homes = account.get("codex_homes") or list(core.CODEX_HOMES)
-    active, errors, banked = set(), [], {}
-    for home in homes:
+    active, errors, banked = set(), {}, {}
+    for home in (homes if workspace is None else [only_home] if only_home in homes else []):
         if not os.path.isfile(os.path.join(os.path.expanduser(home), "auth.json")):
             continue
         res, acc, err = codex_rate_limits(home, with_account=True)
         if not res:
-            errors.append(err)
+            if err:
+                errors[home] = err
             continue
         rl = (res.get("rateLimitsByLimitId") or {}).get("codex") or res.get("rateLimits") or {}
         plan = rl.get("planType") or (acc or {}).get("planType")
@@ -409,9 +466,12 @@ def codex_workspaces_rows(account, now=None):
         active.add(key)
         banked[key] = _banked_resets(res)
     # Sembrar con las sesiones guardadas (registran el id de cuenta de cada sesión)
+    if workspace is not None and workspace not in active and not errors:
+        detail = 'Seleccioná este workspace en Codex y reintentá'
+        return {key: core._empty(detail=detail) for key in ('5h', 'week')}
     try:
         home0 = os.path.expanduser(homes[0])
-        files = glob.glob(os.path.join(home0, "sessions", "**", "*.jsonl"), recursive=True)
+        files = [] if workspace is not None else glob.glob(os.path.join(home0, "sessions", "**", "*.jsonl"), recursive=True)
         for f in [f for f in files if os.path.getmtime(f) > now - 9 * 86400]:
             for ts, acc_id, rl in core._scan_codex_file(f):
                 if not acc_id or rl.get("limit_id") not in (None, "codex"):
@@ -436,7 +496,8 @@ def codex_workspaces_rows(account, now=None):
                 if cur is None or tainted or ts > cur.get("ts", 0):
                     live_plan = (cur or {}).get("live_plan")
                     st[key] = {"plan": live_plan or plan or (cur or {}).get("plan"), "live_plan": live_plan,
-                               "ws": (cur or {}).get("ws"), "ts": ts, "win": _norm_rl(rl), "live": False}
+                               "ws": (cur or {}).get("ws"), "home": (cur or {}).get("home") or homes[0],
+                               "ts": ts, "win": _norm_rl(rl), "live": False}
     except Exception:
         pass
     _save_state("codex_ws", st)
@@ -445,78 +506,33 @@ def codex_workspaces_rows(account, now=None):
     hidden = set(account.get("hidden_ids") or [])
     rows = []
     for i, (key, s) in enumerate(sorted(st.items(), key=lambda kv: (kv[1].get("plan") or "", kv[0]))):
-        if key in hidden or now - s.get("ts", 0) > 14 * 86400:
+        if (workspace is not None and key != workspace) or key in hidden or now - s.get("ts", 0) > 14 * 86400:
             continue
         name = names.get(key) or _ws_default_name(s.get("plan"), s.get("ws"))
         is_live = key in active
+        problem = _codex_problem(errors.get(s.get("home") or homes[0])) if not is_live else None
         detail = "" if is_live else "inactivo · último dato"
         data = {"banked_resets": banked[key]} if key in banked else {}
         for win, span in (("5h", core.H5), ("week", core.WEEK)):
             w = (s.get("win") or {}).get(win)
             if not w:
                 data[win] = core._empty(detail="este plan no tiene este límite")
-                continue
-            data[win] = _window(w.get("used"), w.get("reset"), s["ts"], w.get("span") or span,
-                                detail=detail, now=now)
+            else:
+                data[win] = _window(w.get("used"), w.get("reset"), s["ts"], w.get("span") or span,
+                                    detail=detail, now=now)
+            if problem:
+                data[win]["problem"] = problem
         plan = s.get("plan") or "?"
         sub = {"name": "%s · %s (%s)" % (account.get("name", "Codex"), name, plan), "type": "codex_live",
                "color": core.PALETTE[(i * 3) % len(core.PALETTE)] if not names.get(key + ":color") else
-               names[key + ":color"], "workspace_key": key, "parent": account.get("name")}
+               names[key + ":color"], "workspace_key": key, "parent": account.get("name"),
+               "codex_home": s.get("home") or homes[0]}
         rows.append((sub, data))
     if not rows:
-        msg = (errors[0] if errors else "abrí Codex una vez")
-        rows.append((dict(account), {"5h": core._empty(detail=msg), "week": core._empty(detail=msg)}))
+        problem = next(filter(None, map(_codex_problem, errors.values())), None)
+        msg = problem or next(iter(errors.values()), "abrí Codex una vez")
+        rows.append((dict(account), {win: core._empty("error" if problem else "sin datos", msg)
+                                     for win in ("5h", "week")}))
     # el activo primero
     rows.sort(key=lambda r: 0 if r[1]["5h"].get("detail", "") == "" else 1)
     return rows
-
-# ------------------------------------------------------------------ Claude: endpoint de uso (no oficial)
-CLAUDE_USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
-_claude_api = {"ts": 0, "snap": None, "err": None}
-
-
-def _claude_token(claude_dir):
-    """Token OAuth del login del Claude CLI. Sólo se usa para pedir el uso a api.anthropic.com."""
-    path = os.path.join(os.path.expanduser(claude_dir or "~/.claude"), ".credentials.json")
-    data = core._read_json(path) or {}
-    o = data.get("claudeAiOauth") or {}
-    tok, exp = o.get("accessToken"), o.get("expiresAt")
-    if not tok:
-        return None, "iniciá sesión en el Claude CLI (claude → /login)"
-    if exp and exp / 1000.0 < time.time() + 30:
-        return None, "token vencido · abrí el Claude CLI para renovarlo"
-    return tok, None
-
-
-def claude_api_snapshot(account, now=None, min_interval=55):
-    """Consulta GET /api/oauth/usage (lo usan herramientas de la comunidad; puede cambiar sin aviso)."""
-    now = now or time.time()
-    if now - _claude_api["ts"] < min_interval:
-        return _claude_api["snap"], _claude_api["err"]
-    _claude_api["ts"] = now
-    tok, err = _claude_token(account.get("claude_dir"))
-    if not tok:
-        _claude_api.update(snap=None, err=err)
-        return None, err
-    req = urllib.request.Request(CLAUDE_USAGE_URL, headers={
-        "Authorization": "Bearer " + tok, "anthropic-beta": "oauth-2025-04-20",
-        "Accept": "application/json", "User-Agent": "limites-ia/2"})
-    try:
-        with urllib.request.urlopen(req, timeout=10) as r:
-            data = json.loads(r.read().decode("utf-8", "replace"))
-    except urllib.error.HTTPError as e:
-        msg = {401: "token rechazado · abrí el Claude CLI", 429: "límite de consultas, reintento luego"}.get(
-            e.code, "HTTP %d" % e.code)
-        _claude_api.update(snap=None, err=msg)
-        return None, msg
-    except (urllib.error.URLError, OSError, ValueError) as e:
-        _claude_api.update(snap=None, err="sin conexión")
-        return None, "sin conexión"
-    snap = {"ts": now}
-    for key in ("five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet"):
-        w = data.get(key)
-        if isinstance(w, dict) and w.get("utilization") is not None:
-            snap[key] = {"used_percentage": float(w["utilization"]), "resets_at": _iso(w.get("resets_at"))}
-    _save_state("claude_api", snap)
-    _claude_api.update(snap=snap, err=None)
-    return snap, None

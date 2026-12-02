@@ -5,8 +5,9 @@ capturas de datos reales ni backups de configuración. `.gitignore` excluye los 
 pero no sustituye la revisión de archivos antes de publicar.
 
 Los lectores se ejecutan localmente. Codex utiliza app-server y su sesión existente;
-Claude puede consultar un endpoint interno con el token OAuth local; Antigravity usa
-un servidor local con token CSRF. Las credenciales no deben registrarse en stdout/stderr.
+Claude entrega el uso mediante su barra de estado y el historial local de Desktop.
+El inicio de sesión lo realiza el cliente de Claude. Antigravity usa un servidor local
+con token CSRF. Las credenciales no deben registrarse en stdout/stderr.
 Las APIs internas pueden cambiar sin aviso. No compartas un volcado completo de procesos:
 sus líneas de comandos pueden contener tokens.
 

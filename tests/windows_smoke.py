@@ -12,6 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from PIL import Image, ImageChops, ImageGrab
 from limites_ia import app, coord_chat, coord_models, coord_signal, coordinator, coord_views, core, ui, views
+from limites_ia.usage_ledger import Ledger
 
 # Evita que el IPC de prueba se cruce con el widget que usa la persona.
 coord_signal.WINDOW_TITLE += f'.test.{os.getpid()}'
@@ -44,8 +45,9 @@ core.load_config = lambda: dict(accounts=[], style='win11', opacity=.9, dock=Fal
                                 position=[30, 50], blur_radius=16, coord_folders=[str(project)])
 core.save_config = lambda cfg: None
 app.winshell.Tray = lambda *a, **kw: None
-app.App.refresh = lambda self: None
+app.App.refresh = lambda self, *args, **kwargs: None
 a = app.App()
+a._usage_ledger = Ledger(str(out / 'uso_historial.jsonl'))
 # El cursor real puede entrar o salir de la ventana durante una prueba de hover
 # sintético. Conservar la ruta Win32 de clics y el leave tardío inyectado abajo.
 native_panel_event = a.panel.on_event
@@ -54,15 +56,17 @@ def panel_test_events(kind, x, y):
         native_panel_event(kind, x, y)
 a.panel.on_event = panel_test_events
 now = time.time()
-a.rows = [dict(account=dict(name=name, type=kind, color='#10a37f'), data={
-    '5h': dict(used_pct=36, resets_at=now+7200, source='exacto'),
-    'week': dict(used_pct=62, resets_at=now+3*86400, source='exacto')})
+a.rows = [dict(account=dict(id=name, name=name, type=kind, color='#10a37f'), data={
+    '5h': dict(used_pct=36, resets_at=now+7200, source='exacto', updated_at=now),
+    'week': dict(used_pct=62, resets_at=now+3*86400, source='exacto', updated_at=now)})
     for name, kind in [('Codex · Personal','codex'),('Codex · Business','codex'),
                        ('Claude','claude'),('Antigravity · Gemini','antigravity'),
                        ('Antigravity · Claude/GPT','antigravity')]]
 a.rows[0]['data']['banked_resets'] = {'count': 2, 'entries': [
     {'type': 'Reset de límites de Codex', 'expires_at': int(now+86400), 'expiration_known': True}]}
 a.rows[1]['data']['banked_resets'] = {'count': 0, 'entries': []}
+a._rows_loaded = True
+a.render_pill()
 checks=[]
 alphas=[]
 original=a.panel.update
@@ -73,9 +77,10 @@ def update(*args, **kw):
 a.panel.update=update
 def check(name, condition, **details):
     checks.append(dict(name=name, passed=bool(condition), **details))
-def closed(name):
+def closed(name, *, animated=True):
     check(name, not a.panel_open and not a.panel.visible and a.uit.hook is None)
-    check(name+' / animación', len(set(alphas)) >= 3 and alphas[-1]==0,
+    check(name + (' / animación' if animated else ' / cierre inmediato'),
+          len(set(alphas)) >= 3 and alphas[-1] == 0 if animated else not alphas,
           alphas=list(alphas))
     alphas.clear()
 def send(msg, name='close', outside=False):
@@ -87,14 +92,14 @@ def hover(name):
     x1, y1, x2, y2 = a._panel_controls.buttons[name][0]
     a.panel_event('move', int((x1+x2)/2), int((y1+y2)/2))
 
-def test_mode_change(script, mode=None, roles=None, profile=None):
+def test_mode_change(script, mode=None, roles=None, profile=None, expression=None, new_profile=None):
     # Guardado deliberadamente más lento que la animación, sin editar reglas reales.
     time.sleep(.22)
     cfg = json.loads(skill_config.read_text(encoding='utf-8'))
     if profile:
         agent, model, effort = profile
         cfg.setdefault('agents', {})[agent] = {'model': model, 'reasoning_effort': effort}
-    else:
+    elif mode is not None:
         cfg['mode'] = mode
     skill_config.write_text(json.dumps(cfg), encoding='utf-8')
 def outside():
@@ -105,11 +110,11 @@ def scenarios():
     # Hover sin TrackMouseEvent: el leave se entrega DESPUÉS de hide, como al salir de la superficie.
     b=a.panel_hits['close']; a.panel_event('move',int((b[0]+b[2])/2),int((b[1]+b[3])/2))
     send(0x201); yield 100
-    check('Presión visible', a.press_amount>.65 and a.press_btn=='close')
+    check('La X abre la captura de clic sin animar presión', a._press_origin == 'close' and a.press_amount == 0)
     send(0x202); yield 350
     ui.user32.PostMessageW(a.panel.hwnd,0x2a3,0,7); yield 150
     a.render_panel(); a.keep_top(); a.tick(); yield 100
-    closed('X + leave tardío + render/tick/keep_top')
+    closed('X + leave tardío + render/tick/keep_top', animated=False)
 
     a.open_panel(); yield 400
     a.uit.outside_at(a.panel.x+a.panel.w//2,a.panel.y+a.panel.h//2); yield 300
@@ -171,11 +176,16 @@ def scenarios():
     check('Flecha para abrir hacia la izquierda',
           a._panel_controls.buttons['coord:panel'][1].keywords['glyph'] == 'coord_open')
     send(0x201,'coord:panel'); send(0x202,'coord:panel'); yield 350
+    for _ in range(8):
+        if a._sidebar_resize is None:
+            break
+        yield 50
     check('Clic pliega tooltip y abre lateral', a.coord_side and not a.panel_tipw.visible)
     hover('coord:panel'); yield app.BUTTON_TIP_MS+100
     check('Tooltip y flecha cambian con lateral abierto', a.panel_tipw.visible and
           a._panel_tip_key[1] == 'Plegar Coordinador' and
-          a._panel_controls.buttons['coord:panel'][1].keywords['glyph'] == 'coord_close')
+          a._panel_controls.buttons['coord:panel'][1].keywords['glyph'] == 'coord_close',
+          tooltip=str(a._panel_tip_key), visible=a.panel_tipw.visible, resizing=a._sidebar_resize is not None)
     hover('coord:auto'); yield app.BUTTON_TIP_MS+100
     check('Modo actual tiene tooltip contextual', a.panel_tipw.visible and
           a._panel_tip_key[1] == 'Modo actual: A pedido')
@@ -260,7 +270,8 @@ def scenarios():
     left, top, right, bottom = a.coord_hit
     a.pill_event('click',(left+right)//2,(top+bottom)//2)
     yield 450
-    check('Píldora abre el lateral', a.panel_open and a.coord_side and 'coord:settings' in a.panel_hits)
+    check('Píldora abre el lateral', a.panel_open and a.coord_side and
+          {coord_views.ROLES, coord_views.FOLDERS}.issubset(a.panel_hits))
     key = 'coord:task:'+think_id
     check('Consulta, intento y reintento ocupan una sola fila',
           {name for name in a.panel_hits if name.startswith('coord:task:')} == {key})
@@ -358,7 +369,7 @@ def scenarios():
     send(0x201, 'resets:1'); send(0x202, 'resets:1'); yield 400
     check('Business muestra su propio saldo cero', a.resets == [('Codex · Business', '0 disponibles', '—')])
     send(0x201); send(0x202); yield 400
-    closed('Cierra detalle por cuenta')
+    closed('Cierra detalle por cuenta', animated=False)
     a.command('reset_total'); yield 100
     check('Contador general se activa desde la opción', a.cfg['show_reset_total'] and a.reset_hit is not None and
           a.reset_count == '2' and a._pill_frame.width > pill_width)
@@ -374,7 +385,7 @@ def scenarios():
     img.save(out/'reinicios-demo.png')
     a._pill_frame.save(out/'pildora-compacta.png')
     send(0x201); send(0x202); yield 400
-    closed('Cierra la vista de reinicios')
+    closed('Cierra la vista de reinicios', animated=False)
     a.command('reset_total'); yield 100
     check('Contador general vuelve a ocultarse', not a.cfg['show_reset_total'] and a.reset_hit is None and
           a._pill_frame.width == pill_width)
@@ -391,6 +402,52 @@ def scenarios():
     a.pill_event('drop', 100, 60)
     check('Soltar sobre la barra ancla y limpia el aviso', a.dock and a.cfg['dock'] and not a.tipw.visible)
     a.tb = taskbar
+
+    a._monitor.consume(a.rows, {}, lambda *_: False)
+    original = a.rows[2]
+    broken = dict(original, data={'5h': core._empty('error', 'Sin conexión'), 'claude_action': 'desktop'})
+    a._monitor.consume([broken], {}, lambda *_: False)
+    a.rows[2] = broken
+    a.render_pill()
+    x1, x2 = a.hits[2]
+    a.pill_event('click', (x1+x2)/2, a.pill.h/2)
+    yield 400
+    check('Burbuja de error abre diagnóstico propio', a._diagnosis_key == 'Claude' and
+          {'diag:retry', 'diag:claude', 'diag:alerts', 'diag:history'}.issubset(a.panel_hits))
+    calls = []
+    a.refresh = lambda target=None, **_: calls.append(target)
+    send(0x201, 'diag:retry'); send(0x202, 'diag:retry'); yield 200
+    check('Reintentar apunta a una sola cuenta', calls == [broken['account']])
+    send(0x201, 'diag:history'); send(0x202, 'diag:history'); yield 250
+    check('Historial abre el gráfico y tiene rangos y series', a._history_days == 1 and
+          {'diag:range:7', 'diag:range:30', 'diag:series'}.issubset(a.panel_hits))
+    if 'diag:range:30' in a.panel_hits:
+        send(0x201, 'diag:range:30'); send(0x202, 'diag:range:30'); yield 200
+    check('El rango de 30 días se puede seleccionar', a._history_days == 30)
+    send(0x201, 'diag:back'); send(0x202, 'diag:back'); yield 200
+    check('Volver del historial conserva la cuenta', a._history_days == 0 and a._diagnosis_key == 'Claude')
+    send(0x201, 'diag:alerts'); send(0x202, 'diag:alerts'); yield 200
+    dialog = next(w for w in a.root.winfo_children() if getattr(w, 'title', lambda: '')().startswith('Avisos ·'))
+    body = dialog.winfo_children()[0]
+    spins = [w for w in body.winfo_children() if w.winfo_class() == 'TSpinbox']
+    spins[0].set('24')
+    next(w for w in body.winfo_children() if w.winfo_class() == 'TCheckbutton').invoke()
+    next(w for w in body.winfo_children() if w.winfo_class() == 'TButton').invoke()
+    check('Avisos guarda el umbral configurable', a.cfg['quota_alerts']['Claude']['5h']['threshold'] == 24 and
+          a.cfg['quota_alerts']['Claude']['5h']['low'])
+    a.close_panel(instant=True)
+    a.command('order_pill'); yield 150
+    dialog = next(w for w in a.root.winfo_children() if getattr(w, 'title', lambda: '')() == 'Ordenar píldora')
+    body = dialog.winfo_children()[0]
+    listing = next(w for w in body.winfo_children() if w.winfo_class() == 'Listbox')
+    listing.selection_clear(0, 'end')
+    listing.selection_set(1)
+    buttons = {w.cget('text'): w for w in body.winfo_children() if w.winfo_class() == 'TButton'}
+    buttons['Fijar / quitar'].invoke()
+    buttons['Guardar'].invoke()
+    check('Favorito individual aparece primero', a.bar_rows()[0]['account']['name'] == 'Codex · Business')
+    a.command('bar_provider:codex')
+    check('Ocultar el proveedor prevalece sobre el favorito', all(core.provider_id(r['account']) != 'codex' for r in a.bar_rows()))
 
 steps=scenarios()
 def advance():

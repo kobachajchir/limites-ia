@@ -7,6 +7,7 @@ muestra una línea corta. Se configura en ~/.claude/settings.json -> statusLine.
 import json
 import os
 import sys
+import tempfile
 import time
 
 def _data_dir():  # misma regla que core._data_dir (este script corre suelto, sin importar el paquete)
@@ -19,7 +20,7 @@ def _data_dir():  # misma regla que core._data_dir (este script corre suelto, si
     return os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~/.config"), "LimitesIA")
 
 
-DIR = _data_dir()
+DIR = sys.argv[1] if len(sys.argv) == 2 else _data_dir()
 OUT = os.path.join(DIR, "claude_rate_limits.json")
 
 
@@ -32,18 +33,26 @@ def main():
     rl = data.get("rate_limits") or {}
     parts = []
     if rl.get("five_hour") or rl.get("seven_day"):
-        snap = {"ts": time.time(), "session_id": data.get("session_id")}
+        home = os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude"
+        snap = {"ts": time.time(), "claude_dir": os.path.abspath(os.path.expanduser(home))}
         for k in ("five_hour", "seven_day", "spend_limit"):
             if isinstance(rl.get(k), dict):
                 snap[k] = rl[k]
+        tmp = None
         try:
             os.makedirs(DIR, exist_ok=True)
-            tmp = OUT + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as fh:
+            with tempfile.NamedTemporaryFile(mode="w", dir=DIR, encoding="utf-8", delete=False) as fh:
+                tmp = fh.name
                 json.dump(snap, fh)
             os.replace(tmp, OUT)
         except OSError:
             pass
+        finally:
+            if tmp and os.path.exists(tmp):
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
         for k, label in (("five_hour", "5h"), ("seven_day", "sem")):
             w = rl.get(k)
             if isinstance(w, dict) and w.get("used_percentage") is not None:

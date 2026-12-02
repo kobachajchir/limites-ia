@@ -1,5 +1,6 @@
 """Instalación local del paquete Coordinador incluido con Límites IA."""
 import glob
+import hashlib
 import json
 import os
 import re
@@ -17,6 +18,7 @@ from . import coord_rules, coordinator
 ROOT = Path(__file__).resolve().parent.parent
 BUNDLE = ROOT / 'skill' / 'coordinador'
 PREVIEW = ROOT / 'docs' / 'coordinador-demo.png'
+PRE_ARCHIVE_CLI_SHA256 = 'b45568ec08f39467deb9c88b607a5eed2e1949d053e948b5cb2eb55e86bef610'
 
 
 def _expand(value):
@@ -63,6 +65,38 @@ def apply_rules(mode):
         raise ValueError('No se encontraron agentes compatibles.')
     install(targets)
     coord_rules.apply_mode(mode, targets, targets.__getitem__, _expand, coordinator.config_file())
+
+
+def enable_archive_support():
+    """Actualiza sólo las copias reconocidas de la skill incluida."""
+    bundled = BUNDLE / 'scripts'
+    current = (bundled / 'coord.py').read_bytes().replace(b'\r\n', b'\n')
+    paths = [coordinator.skill_dir(agent) / 'scripts' / 'coord.py' for agent in coordinator.AGENTS]
+    primary = coordinator.find_script()
+    if primary is not None:
+        paths.append(primary)
+    for script in dict.fromkeys(paths):
+        if not script.is_file():
+            continue
+        original = script.read_bytes()
+        normalized = original.replace(b'\r\n', b'\n')
+        if normalized != current and hashlib.sha256(normalized).hexdigest() != PRE_ARCHIVE_CLI_SHA256:
+            if (script.parent / 'limites_ia_archive.py').is_file() and b'import project_metadata' in normalized:
+                continue
+            raise ValueError(f'La copia personalizada de Coordinador necesita incorporar el archivo de comunicación.\n{script}')
+        module = script.with_name('limites_ia_archive.py')
+        if normalized == current and module.is_file():
+            continue
+        with TemporaryDirectory(prefix='.coord-archive-', dir=script.parent) as staging:
+            draft_module = Path(staging) / module.name
+            draft_script = Path(staging) / script.name
+            shutil.copyfile(bundled / module.name, draft_module)
+            draft_script.write_bytes(current)
+            if script.read_bytes() != original:
+                raise OSError(f'La skill cambió mientras se actualizaba.\n{script}')
+            os.replace(draft_module, module)
+            if normalized != current:
+                os.replace(draft_script, script)
 
 
 def configured_copy(folder, agent):

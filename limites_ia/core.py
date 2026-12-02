@@ -61,11 +61,25 @@ def _read_json(path, default=None):
 
 
 def save_config(cfg):
+    _account_ids(cfg)
     os.makedirs(CONFIG_DIR, exist_ok=True)
     tmp = CONFIG_FILE + ".tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
         json.dump(cfg, fh, indent=2, ensure_ascii=False)
     os.replace(tmp, CONFIG_FILE)
+
+
+def _account_ids(cfg):
+    from uuid import uuid4
+    changed = False
+    seen = set()
+    for account in cfg.get('accounts', []):
+        key = account.get('id')
+        if not isinstance(key, str) or not key or key in seen:
+            key = account['id'] = uuid4().hex
+            changed = True
+        seen.add(key)
+    return changed
 
 
 def discover_codex_accounts(switcher="~/.codex-switcher/accounts.json"):
@@ -125,7 +139,7 @@ def load_config():
         cfg = default_config()
         save_config(cfg)
     cfg, changed = migrate(cfg)
-    if changed:
+    if _account_ids(cfg) or changed:
         save_config(cfg)
     cfg.setdefault("refresh_seconds", 60)
     cfg.setdefault("accounts", [])
@@ -432,28 +446,67 @@ def providers():
 PROVIDERS = TYPE_LABEL  # compatibilidad: las claves válidas
 
 
-def collect(cfg, now=None):
+BAR_PROVIDERS = {'codex': 'Codex', 'claude': 'Claude', 'antigravity': 'Antigravity',
+                 'copilot': 'GitHub Copilot', 'gemini_cli': 'Gemini CLI', 'deepseek': 'DeepSeek',
+                 'grok': 'Grok', 'openrouter': 'OpenRouter', 'manual': 'Cuentas manuales'}
+
+
+def provider_id(account):
+    kind = account.get('type', '')
+    if kind.startswith('codex'):
+        return 'codex'
+    if kind.startswith('claude'):
+        return 'claude'
+    return kind if kind in BAR_PROVIDERS else 'manual'
+
+
+def row_key(account):
+    parent = account.get('id') or 'auto:' + account.get('type', 'manual')
+    workspace = account.get('workspace_key')
+    return f'{parent}/{workspace}' if workspace else parent
+
+
+def collect(cfg, now=None, *, autodetect=False, target=None, force=True):
     """Consulta todas las cuentas en paralelo (Codex en vivo tarda unos segundos por cuenta)."""
     import concurrent.futures as cf
+    from . import providers_api, providers_local
     now = now or time.time()
     prov = providers()
-    accounts = [a for a in cfg.get("accounts", []) if not a.get("hidden")]
+    prov.update(copilot=providers_local.copilot_usage, gemini_cli=providers_local.gemini_usage,
+                deepseek=providers_api.deepseek_usage, grok=providers_api.grok_usage,
+                openrouter=providers_api.openrouter_usage)
+    configured = cfg.get('accounts', [])
+    known = {a.get('type') for a in configured}
+    accounts = [a for a in configured if not a.get('hidden')]
+    if autodetect:
+        accounts.extend(a for a in providers_local.discover()+providers_api.discover() if a['type'] not in known)
+    if target is not None:
+        parent, workspace = target.get('id'), target.get('workspace_key')
+        accounts = [a for a in accounts if a.get('id') == parent and
+                    (parent or a.get('type') == target.get('type'))]
 
     def one(a):
-        fn = prov.get(a.get("type"), manual_usage)
+        kind = a.get('type')
+        fn = prov.get(kind, manual_usage)
         try:
+            if target is not None:
+                if kind == 'codex_workspaces' and workspace:
+                    return fn(a, now, workspace=workspace, only_home=target.get('codex_home'))
+                if kind in ('deepseek', 'grok', 'openrouter', 'copilot'):
+                    return fn(a, now, force=force)
             return fn(a, now)
-        except Exception as e:  # un proveedor roto no debe tirar el widget
-            return {"5h": _empty("error", str(e)[:60]), "week": _empty("error", str(e)[:60])}
+        except Exception:  # un proveedor roto no debe tirar el widget
+            return {key: _empty('error', 'No se pudo leer el uso del proveedor')
+                    for key, _ in a.get('windows', (('5h', '5 h'), ('week', 'Semana')))}
 
     with cf.ThreadPoolExecutor(max_workers=max(1, min(8, len(accounts)))) as ex:
         results = list(ex.map(one, accounts))
     out = []
     for a, d in zip(accounts, results):
         if isinstance(d, list):  # un proveedor que devuelve varias filas (p. ej. workspaces de Codex)
-            out.extend({"account": sub, "data": data} for sub, data in d)
+            out.extend({"account": dict(sub, id=a.get('id')), "data": data} for sub, data in d)
         else:
-            out.append({"account": a, "data": d})
+            out.append({"account": target if target is not None and target.get('workspace_key') else a, "data": d})
     return out
 
 

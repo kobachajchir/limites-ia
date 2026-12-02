@@ -15,6 +15,8 @@ import shutil
 import subprocess
 import sys
 
+from limites_ia import claude_connection
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 NAME = "limites-ia"
 PY = sys.executable if not sys.executable.lower().endswith("pythonw.exe") else sys.executable[:-5] + ".exe"
@@ -33,11 +35,6 @@ def newest(pattern):
     return hits[0] if hits else None
 
 
-def claude_exe():
-    return (shutil.which("claude") or newest(r"%LOCALAPPDATA%\Claude-Data\*\claude-code\*\*\claude.exe")
-            or newest(os.path.join(HOME, ".local", "bin", "claude.exe")))
-
-
 def codex_exe():
     return newest(r"%LOCALAPPDATA%\OpenAI\Codex\bin\*\codex.exe") or shutil.which("codex")
 
@@ -49,7 +46,7 @@ def run(cmd):
 
 # --------------------------------------------------------------------- Claude
 def claude_mcp(on):
-    exe = claude_exe()
+    exe = claude_connection.cli_exe()
     if not exe:
         return "Claude: no encuentro claude.exe"
     backup(os.path.join(HOME, ".claude.json"))
@@ -61,27 +58,15 @@ def claude_mcp(on):
 
 
 def claude_statusline(on):
-    path = os.path.join(HOME, ".claude", "settings.json")
-    data = {}
-    if os.path.isfile(path):
-        backup(path)
-        with open(path, encoding="utf-8-sig") as fh:
-            data = json.load(fh)
-    cur = data.get("statusLine")
-    ours = cur and "claude_statusline.py" in str(cur.get("command", ""))
-    if on:
-        if cur and not ours:
-            return "Claude: ya tenés otra barra de estado; no la piso (statusLine en %s)" % path
-        cmd = '"%s" "%s"' % (PY.replace("\\", "/"), STATUS_SCRIPT.replace("\\", "/"))
-        data["statusLine"] = {"type": "command", "command": cmd, "refreshInterval": 60}
-    elif ours:
-        data.pop("statusLine", None)
-    else:
+    from limites_ia.core import CONFIG_DIR
+
+    home = claude_connection.config_dir()
+    state = claude_connection.set_statusline(home, PY, STATUS_SCRIPT, CONFIG_DIR, enabled=on)
+    if state == "custom":
+        return "Claude: se conservó la configuración personalizada en %s" % (home / "settings.json")
+    if state != "changed":
         return "Claude: barra de estado sin cambios"
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as fh:
-        json.dump(data, fh, indent=2, ensure_ascii=False)
-    return "Claude: barra de estado %s (%s)" % ("configurada" if on else "quitada", path)
+    return "Claude: barra de estado %s (%s)" % ("configurada" if on else "quitada", home / "settings.json")
 
 
 # --------------------------------------------------------------------- Codex
