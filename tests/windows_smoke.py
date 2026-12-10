@@ -354,7 +354,7 @@ def scenarios():
     a.command('toggle'); yield 400
     reset_buttons = {key: draw.keywords['count'] for key, (_, draw) in a._panel_controls.buttons.items()
                      if key.startswith('resets:')}
-    check('Cada tarjeta de Codex tiene su saldo', reset_buttons == {'resets:0': '2', 'resets:1': '0'})
+    check('Cada tarjeta de Claude y Codex tiene su saldo', reset_buttons == {'resets:0': '2', 'resets:1': '0', 'resets:2': '—'})
     hover('resets:0'); yield app.BUTTON_TIP_MS+100
     check('El tooltip del saldo identifica la cuenta', a.panel_tipw.visible and 'Personal' in a._panel_tip_key[1])
     send(0x201, 'resets:0'); send(0x202, 'resets:0'); yield 400
@@ -372,12 +372,12 @@ def scenarios():
     closed('Cierra detalle por cuenta', animated=False)
     a.command('reset_total'); yield 100
     check('Contador general se activa desde la opción', a.cfg['show_reset_total'] and a.reset_hit is not None and
-          a.reset_count == '2' and a._pill_frame.width > pill_width)
+          a.reset_count == '2+' and a._pill_frame.width > pill_width)
     x1,y1,x2,y2 = a.reset_hit
     a.pill_event('click', (x1+x2)//2, (y1+y2)//2)
     yield 400
     check('Contador general abre todos los otorgamientos', a.panel_open and a.reset_panel and
-          set(a.panel_hits) == {'close'} and len(a.resets) == 3)
+          set(a.panel_hits) == {'close'} and len(a.resets) == 4)
     hover('close'); yield app.BUTTON_TIP_MS+100
     check('Cerrar reinicios tiene su propio tooltip', a.panel_tipw.visible and
           a._panel_tip_key[1] == 'Cerrar resets otorgados')

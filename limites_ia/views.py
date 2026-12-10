@@ -222,13 +222,19 @@ def _source_row(row):
 
 
 def reset_account_key(account):
+    if account.get('type', '').startswith('claude'):
+        return core.row_key(account)
     return (account.get("type"), account.get("workspace_key") or account.get("codex_home") or account.get("name"))
+
+
+def reset_units(entries):
+    return sum(item.get('quantity', 1) for item in entries)
 
 
 def _reset_inventory(summary, now):
     entries = summary["entries"]
     available = [item for item in entries if item["expires_at"] is None or item["expires_at"] > now]
-    return available, max(0, summary["count"] - len(entries))
+    return available, max(0, summary["count"] - reset_units(entries))
 
 
 def banked_resets(rows, now):
@@ -238,17 +244,20 @@ def banked_resets(rows, now):
     rows = sorted(rows, key=lambda row: bool((row.get("data") or {}).get("banked_resets")), reverse=True)
     for row in rows:
         account = row["account"]
-        if not account.get("type", "").startswith("codex"):
+        kind = account.get('type', '')
+        if not kind.startswith(('codex', 'claude')):
             continue
         name = account.get("name", "Codex")
         summary = (row.get("data") or {}).get("banked_resets")
-        key = (summary or {}).get("account_key") or account.get("workspace_key") or name
+        key = ((summary or {}).get("account_key") or account.get("workspace_key") or name
+               if kind.startswith('codex') else reset_account_key(account))
         if key in seen:
             continue
         seen.add(key)
         if summary is None:
             unknown = True
-            lines.append((float("inf"), name, "Saldo no informado", "—"))
+            label = 'Consultar en Claude → Uso' if kind.startswith('claude') else 'Saldo no informado'
+            lines.append((float("inf"), name, label, "—"))
             continue
         known = True
         entries, remaining = _reset_inventory(summary, now)
@@ -258,8 +267,10 @@ def banked_resets(rows, now):
                 expires = dt.datetime.fromtimestamp(stamp).strftime("%d/%m/%Y · %H:%M")
             else:
                 expires = "Sin vencimiento" if item["expiration_known"] else "Sin fecha informada"
-            lines.append((stamp if stamp is not None else float("inf"), name, item["type"], expires))
-        total += len(entries) + remaining
+            quantity = item.get('quantity', 1)
+            label = item['type'] if quantity == 1 else f"{item['type']} × {quantity}"
+            lines.append((stamp if stamp is not None else float("inf"), name, label, expires))
+        total += reset_units(entries) + remaining
         if remaining:
             lines.append((float("inf"), name, f"{remaining} sin detalle de tipo o vencimiento", "—"))
         elif not entries:
@@ -495,12 +506,12 @@ def _header_button(c, box, hover, amount, *, u, t, glyph, selected, motion, rota
            t["text"] if hover else t["sub"], rotation=rotation)
 
 
-def reset_geometry(count, u):
-    return int(420*u), int((122+max(1, count)*49)*u)
+def reset_geometry(count, u, claude=False):
+    return int(420*u), int((122+max(1, count)*49+(38 if claude else 0))*u)
 
 
-def reset_panel(resets, t, u, motion, account=None):
-    w, h = reset_geometry(len(resets), u)
+def reset_panel(resets, t, u, motion, account=None, *, claude=False):
+    w, h = reset_geometry(len(resets), u, claude)
     m = M*u
     bg = t["panel_bg"]
     radius = t["panel_r"]*u
@@ -509,7 +520,8 @@ def reset_panel(resets, t, u, motion, account=None):
     left, right = m+15*u, w-m-15*u
     start = left + 38*u if account else left
     c.text(start, m+22*u, "Resets otorgados", 15*u, "semibold")
-    subtitle = f"{account} · Hora local" if account else "Disponibles para canjear en Codex · Hora local"
+    subtitle = f"{account} · Registro manual" if claude else (
+        f"{account} · Hora local" if account else "Claude y Codex · Hora local")
     c.text(start, m+42*u, c.fit(subtitle, 10*u, "regular", right-start), 10*u, fill=t["sub"])
     close = (right-28*u, m+10*u, right, m+38*u)
     controls = {"close": (close, partial(_header_button, u=u, t=t, glyph="close",
@@ -519,7 +531,7 @@ def reset_panel(resets, t, u, motion, account=None):
         controls["back"] = (back, partial(_header_button, u=u, t=t, glyph="back",
                                           selected=False, motion=motion))
     if not resets:
-        c.text(left, m+76*u, "Todavía no hay una cuenta de Codex para consultar.",
+        c.text(left, m+76*u, "Todavía no hay cuentas de Claude o Codex para consultar.",
                10*u, fill=t["sub"])
     for idx, (name, label, deadline) in enumerate(resets):
         y = m+(59+idx*49)*u
@@ -532,6 +544,14 @@ def reset_panel(resets, t, u, motion, account=None):
             c.text(left+10*u, y+13*u, c.fit(name, 11*u, "semibold", name_limit), 11*u, "semibold")
             c.text(left+10*u, y+30*u, c.fit(label, 9.5*u, "regular", name_limit), 9.5*u, fill=t["sub"])
         c.text(right-10*u, y+21*u, deadline, 10*u, "semibold", anchor="rm")
+    if claude:
+        x = left
+        y = m+(68+max(1, len(resets))*49)*u
+        for key, label in (('claude_resets:usage', 'Abrir Uso de Claude'), ('claude_resets:edit', 'Editar saldo manual')):
+            width = c.textlen(label, 9.5*u, 'semibold')+20*u
+            controls[key] = ((x, y, x+width, y+24*u),
+                             partial(_claude_button, u=u, t=t, card=bg, label=label, waiting=False, motion=motion))
+            x += width+8*u
     return c.image(), {name: bounds for name, (bounds, _) in controls.items()}, m, controls
 
 
@@ -751,25 +771,25 @@ def _row(c, t, u, r, x1, y, x2, rh, now, motion):
     diagnosis = 'diagnosis', chip, partial(_status_button, u=u, t=t, label=label, color=chip_col, card=card)
     nx = bx + 13 * u + 10 * u
     name_end = chip[0] - 8*u
-    control = None
-    if k == "codex":
+    controls = [diagnosis]
+    if k in ('codex', 'claude'):
         summary = r["data"].get("banked_resets")
         if summary is None:
             count = "—"
         else:
             entries, remaining = _reset_inventory(summary, now)
-            count = str(len(entries) + remaining)
+            count = str(reset_units(entries) + remaining)
         right = name_end
         left = right - 29*u - c.textlen(count, 9.5*u, "semibold")
         draw = partial(_reset_chip, u=u, t=t, card=card, count=count, motion=motion)
-        control = 'resets', (left, chip[1], right, chip[3]), draw
+        controls.append(('resets', (left, chip[1], right, chip[3]), draw))
         name_end = left - 8*u
-    elif k == 'claude' and (action := r['data'].get('claude_action')) in CLAUDE_ACTIONS:
+    if k == 'claude' and (action := r['data'].get('claude_action')) in CLAUDE_ACTIONS:
         button = CLAUDE_ACTIONS[action][0]
         right = name_end
         left = right - c.textlen(button, 9.5*u, 'semibold') - 18*u
         draw = partial(_claude_button, u=u, t=t, card=card, label=button, waiting=action == 'waiting', motion=motion)
-        control = f'claude:{action}', (left, chip[1], right, chip[3]), draw
+        controls.append((f'claude:{action}', (left, chip[1], right, chip[3]), draw))
         name_end = left - 8*u
     name = c.fit(a.get("name", "?"), 12.5 * u, "semibold", name_end - nx)
     c.text(nx, cy, name, 12.5 * u, "semibold")
@@ -803,7 +823,7 @@ def _row(c, t, u, r, x1, y, x2, rh, now, motion):
             lt = c.fit('Último dato · '+_observed_at(d.get('updated_at')), 9*u, 'regular', x2-ip-bx1)
         c.text(x2 - ip, yy + 15*u, lt, 9*u, fill=t['bad'] if problem else t['sub'], anchor="rm")
         c.text(x2 - ip, yy, "%d%%" % round(f), 12.5 * u, "semibold", fill=level(t, f), anchor="rm")
-    return control, diagnosis
+    return controls
 
 
 def _status_button(c, box, hover, amount, *, u, t, label, color, card):

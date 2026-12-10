@@ -3,6 +3,7 @@
 Estilos: 'oscuro' | 'win11'.  Disposición: 'horizontal' (anclada en la barra) | 'vertical' (tarjeta).
 """
 import ctypes
+import datetime as dt
 import os
 import queue
 import subprocess
@@ -328,9 +329,17 @@ class App:
         self.root.after(30000, self.tick)
 
     def view_rows(self):
-        if self._rows_loaded:
-            return self.rows
-        return [{'account': a, 'data': {}} for a in self.cfg.get('accounts', []) if not a.get('hidden')]
+        rows = self.rows if self._rows_loaded else [
+            {'account': a, 'data': {}} for a in self.cfg.get('accounts', []) if not a.get('hidden')]
+        saved = self.cfg.get('claude_reset_grants') or {}
+        result = []
+        for row in rows:
+            account = row['account']
+            entries = saved.get(core.row_key(account)) if ui.kind_of(account) == 'claude' else None
+            if entries is not None:
+                row = dict(row, data=dict(row['data'], banked_resets={'entries': entries, 'count': views.reset_units(entries)}))
+            result.append(row)
+        return result
 
     def bar_rows(self):
         hidden = set(self.cfg.get('hidden_bar_providers') or ())
@@ -725,6 +734,84 @@ class App:
         self.reset_panel = True
         self._reset_account = account
         self.open_panel()
+
+    def _claude_reset_account(self):
+        return self._reset_account is not None and ui.kind_of(self._reset_account) == 'claude'
+
+    def _edit_claude_resets(self):
+        from tkinter import messagebox
+
+        if not self._claude_reset_account() or self.coord_dialog:
+            return
+        key = core.row_key(self._reset_account)
+        entries = list((self.cfg.get('claude_reset_grants') or {}).get(key, ()))
+        win = self.coord_dialog = tk.Toplevel(self.root)
+        win.title('Resets de Claude · Registro manual')
+        win.attributes('-topmost', True)
+        body = ttk.Frame(win, padding=16)
+        body.pack(fill='both', expand=True)
+        listing = ttk.Treeview(body, columns=('type', 'quantity', 'date'), show='headings', height=5,
+                               selectmode='browse')
+        listing.grid(row=0, column=0, columnspan=4, sticky='ew', pady=(0, 12))
+        for field, label, width in (('type', 'Tipo', 120), ('quantity', 'Cantidad', 70), ('date', 'Vencimiento local', 145)):
+            listing.heading(field, text=label)
+            listing.column(field, width=width)
+        kind = ttk.Combobox(body, state='readonly', values=('5 horas', 'Semanal', 'Fable', 'Completo', 'Otro'), width=14)
+        kind.current(0)
+        quantity = ttk.Spinbox(body, from_=1, to=99, width=5)
+        quantity.set('1')
+        expires = ttk.Entry(body, width=21)
+        for column, widget, label in ((0, kind, 'Tipo'), (1, quantity, 'Cantidad'),
+                                       (2, expires, 'Fecha opcional (AAAA-MM-DD HH:MM)')):
+            ttk.Label(body, text=label).grid(row=1, column=column, sticky='w', padx=4)
+            widget.grid(row=2, column=column, sticky='w', padx=4, pady=(2, 8))
+
+        def draw():
+            listing.delete(*listing.get_children())
+            for index, item in enumerate(entries):
+                stamp = item['expires_at']
+                date = dt.datetime.fromtimestamp(stamp).strftime('%d/%m/%Y %H:%M') if stamp is not None else 'Sin fecha informada'
+                listing.insert('', 'end', iid=str(index), values=(item['type'], item.get('quantity', 1), date))
+
+        def add():
+            try:
+                count = int(quantity.get())
+                if not 1 <= count <= 99:
+                    raise ValueError
+                date = expires.get().strip()
+                stamp = dt.datetime.strptime(date, '%Y-%m-%d %H:%M').timestamp() if date else None
+            except (ValueError, OverflowError, OSError):
+                messagebox.showerror('Resets de Claude', 'Ingresá una cantidad de 1 a 99 y una fecha válida o vacía.',
+                                     parent=win)
+                return
+            entries.append({'type': kind.get(), 'quantity': count, 'expires_at': stamp,
+                            'expiration_known': stamp is not None})
+            draw()
+
+        def remove():
+            selected = listing.selection()
+            if selected:
+                del entries[int(selected[0])]
+                draw()
+
+        def close():
+            self.coord_dialog = None
+            win.destroy()
+
+        def save():
+            saved = dict(self.cfg.get('claude_reset_grants') or {})
+            saved[key] = entries
+            self.set_cfg(claude_reset_grants=saved)
+            close()
+            self.render_pill()
+            self.render_panel()
+
+        ttk.Button(body, text='Agregar', command=add).grid(row=2, column=3)
+        ttk.Button(body, text='Quitar seleccionado', command=remove).grid(row=3, column=0, columnspan=2, sticky='w')
+        ttk.Button(body, text='Guardar saldo', command=save).grid(row=3, column=2, columnspan=2, sticky='e')
+        win.protocol('WM_DELETE_WINDOW', close)
+        win.bind('<Escape>', lambda _: close())
+        draw()
 
     def _save_coord(self, *, mode=None, roles=None, profile=None, expression=None, new_profile=None):
         if not self.coord_script or self.coord_pending:
@@ -1413,6 +1500,10 @@ class App:
         self.tipw.hide()
 
     def _panel_button_label(self, button):
+        if button == 'claude_resets:usage':
+            return 'Abrir Configuración → Uso de Claude'
+        if button == 'claude_resets:edit':
+            return 'Registrar los resets que figuran en Claude'
         if button and button.startswith('diagnosis:'):
             return 'Ver diagnóstico, avisos e historial de la cuenta'
         if button == "close":
@@ -1533,7 +1624,7 @@ class App:
             w, h = views.diagnosis_geometry(scale)
             return w, h, views.M*scale
         if self.reset_panel:
-            w, h = views.reset_geometry(len(self.resets), scale)
+            w, h = views.reset_geometry(len(self.resets), scale, self._claude_reset_account())
             return w, h, views.M*scale
         drawer = self._comm_open or self._comm_slide is not None
         w, h, _, _, margin = views.panel_geometry(
@@ -1675,7 +1766,8 @@ class App:
                 now < retry_at or time.monotonic() < self._retry_until.get(key, 0))
         elif self.reset_panel:
             img, self.panel_hits, self.panel_m, controls = views.reset_panel(
-                self.resets, theme, self.panel_u, self.motion, account.get("name", "Codex") if account else None)
+                self.resets, theme, self.panel_u, self.motion, account.get("name") if account else None,
+                claude=self._claude_reset_account())
         else:
             if not self._fast_pending:
                 self._fast_mode = codex_speed.fast_enabled()
@@ -1944,6 +2036,11 @@ class App:
                 self.reset_panel = False
                 self._reset_account = None
                 self.open_panel()
+            elif btn == 'claude_resets:usage':
+                import webbrowser
+                webbrowser.open('https://claude.ai/settings/usage')
+            elif btn == 'claude_resets:edit':
+                self._edit_claude_resets()
             elif account is not None:
                 self._toggle_resets(account)
             elif claude_action:
@@ -2262,7 +2359,7 @@ class App:
                   for i, a in enumerate(self.cfg["accounts"]) if a.get("type") == "manual"]
         e = [("item", "toggle", "Mostrar / ocultar panel", False), ("item", "refresh", "Actualizar ahora", False),
              ("item", "coord_panel", "Abrir Coordinador", False),
-             ("item", "reset_panel", "Resets otorgados (Codex)", False),
+             ("item", "reset_panel", "Resets otorgados", False),
              ("sep",),
              ("sub", "Estilo", styles), ("sub", "Disposición", layouts),
              ("sub", "Tamaño", sizes)]

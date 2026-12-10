@@ -16,7 +16,7 @@ class ViewContracts(unittest.TestCase):
                 '5h': {'resets_at': 900}, 'week': {'resets_at': 1200}}},
         ]
         self.assertEqual(views.banked_resets(rows, 100),
-                         ('—', [('Codex', 'Saldo no informado', '—')]))
+                         ('—', [('Claude', 'Consultar en Claude → Uso', '—'), ('Codex', 'Saldo no informado', '—')]))
 
     def test_banked_resets_count_unknown_details_without_counting_expired(self):
         from limites_ia.live import _banked_resets
@@ -41,7 +41,7 @@ class ViewContracts(unittest.TestCase):
                 {'account': {'name': 'Claude', 'type': 'claude'}, 'data': {}}]
         controls = {}
         _, hits, _ = views.panel(rows, views.theme('oscuro'), 1, 100, None, controls=controls)
-        self.assertEqual({key for key in hits if key.startswith('resets:')}, {'resets:0'})
+        self.assertEqual({key for key in hits if key.startswith('resets:')}, {'resets:0', 'resets:1'})
         self.assertEqual(controls['resets:0'][1].keywords['count'], '—')
 
     def test_reset_next_day_is_unambiguous(self):

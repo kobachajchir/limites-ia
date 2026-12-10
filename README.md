@@ -4,7 +4,13 @@
 
 [Instalación](#instalación) · [Uso y personalización](#uso-y-personalización) · [Coordinador](#coordinador) · [Historial de cambios](CHANGELOG.md)
 
-![Panel de Límites IA con cuotas y horarios de reinicio de demostración](docs/panel-demo.png)
+### Vista del widget
+
+![Panel de límites con el Coordinador plegado y saldos de demostración](docs/panel-demo.png)
+
+![Panel de límites con el Coordinador abierto](docs/coordinador-demo.png)
+
+![Píldora flotante con los anillos de cuota, el acceso al Coordinador y el control para contraerla](docs/pildora-flotante-demo.png)
 
 ## Funciones principales
 
@@ -189,11 +195,15 @@ Copy-Item -Recurse .\skill\coordinador "$HOME\.gemini\config\skills\coordinador"
 
 En cada copia, editá `config\agent.json`: `host_agent` es el agente dueño de esa carpeta (`claude`, `codex`, `antigravity` o `gemini-cli`) y `python` es la ruta de tu Python 3.13. La configuración de roles, modo y perfiles es global y vive en `~/.agent-coordinator/config.json`. Después corré `py -3.13 .\conectar_coordinador.py`, que actualiza los módulos de cada copia desde `limites_ia/coord_*.py` y conecta los avisos al widget. Comprobá la instalación con `python scripts\coord.py doctor`.
 
-## Resets otorgados por Codex
+## Resets otorgados
 
-Cada tarjeta de Codex muestra su propio saldo de resets otorgados. Hacé clic en el botón con el reloj para ver el tipo de reset y el vencimiento en hora local. El menú de bandeja ofrece **Resets otorgados (Codex)** para abrir el detalle de todas las cuentas. Activá **Mostrar contador general de resets en la píldora** en el mismo menú si querés ver el total en la barra de tareas.
+Las tarjetas de Codex y Claude tienen un botón con reloj para ver la cantidad, el tipo de reset y los vencimientos en hora local. El menú de bandeja ofrece **Resets otorgados** para ver todas las cuentas y **Mostrar contador general de resets en la píldora** para ver el total registrado.
 
-El saldo viene de `rateLimitResetCredits` en la lectura oficial de Codex app-server. Un **+** indica que el número se confirmó sólo para parte de las cuentas. **—** indica que no hay un saldo completo ni un saldo positivo confirmado. Cuando un saldo trae menos detalles que resets, el panel muestra cuántos quedan sin detallar. Los horarios automáticos de 5 horas y semana siguen en el panel de límites. Para canjear un reset usá los controles de Codex. [Ayuda oficial de Codex](https://help.openai.com/en/articles/20001498-how-resets-work-in-codex)
+**Claude.** Usá **Abrir Uso de Claude** desde el detalle y consultá los resets en tu cuenta. Con **Editar saldo manual** podés registrar el tipo, la cantidad y el vencimiento que figuran allí. El vencimiento es opcional. El registro se guarda por cuenta y se actualiza manualmente después de cada canje. [Ayuda de Claude](https://support.claude.com/en/articles/17007452-what-is-a-limit-reset)
+
+**Codex.** El saldo se lee mediante `rateLimitResetCredits` de Codex app-server. El panel indica cuántos resets quedaron sin detallar cuando corresponde. Para canjearlos, usá los controles de Codex. [Ayuda oficial de Codex](https://help.openai.com/en/articles/20001498-how-resets-work-in-codex)
+
+Un **+** indica que el total cubre sólo parte de las cuentas. **—** indica saldo pendiente. Los reinicios automáticos de 5 horas y semanales siguen en las tarjetas de cuota.
 
 ## Datos, conexiones y privacidad
 
