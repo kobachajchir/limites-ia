@@ -15,7 +15,7 @@ import tkinter as tk
 import tkinter.font as tkfont
 from tkinter import colorchooser, messagebox, ttk
 
-from . import core, winshell
+from . import about, core, winshell
 
 KEY = "#010203"  # color transparente de la ventana
 BG = "#16181d"
@@ -298,6 +298,8 @@ class Widget:
             core.save_config(self.cfg)
         elif c == "settings":
             Settings(self)
+        elif c == "about":
+            about.show_about(self)
         elif c == "calibrate":
             cl = [a for a in self.cfg["accounts"] if a.get("type") in ("claude", "claude_exact")]
             if cl:
@@ -340,7 +342,7 @@ class Widget:
         e += [("sub", "Iniciar sesión", [("item", "claude_login", "Claude CLI (dato exacto de Claude)", False),
                                          ("item", "codex_login:personal", "Codex · Personal", False),
                                          ("item", "codex_login:business", "Codex · Business", False)]),
-              ("sep",), ("item", "quit", "Salir", False)]
+              ("sep",), ("item", "about", about.LABEL, False), ("item", "quit", "Salir", False)]
         return e
 
     def poll_queue(self):
@@ -941,6 +943,8 @@ class Settings(tk.Toplevel):
         ttk.Label(f, text="Config: " + core.CONFIG_FILE, foreground="#777").grid(row=9, column=0, columnspan=2,
                                                                               sticky="w", pady=(6, 0))
         ttk.Button(f, text="Cerrar", command=self.close).grid(row=10, column=1, sticky="e", pady=(10, 0))
+        ttk.Button(f, text=about.LABEL, command=lambda: about.show_about(self.app)).grid(
+            row=10, column=0, sticky="w", pady=(10, 0))
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.reload()
 

@@ -18,6 +18,7 @@ from PIL import Image
 
 from . import (claude_connection, codex_speed, coordinator, coord_chat, coord_expression, coord_install, coord_models, coord_views,
                core, quota_monitor, ui, usage_ledger, views, winshell)
+from . import about
 from .widget import CalibrateDialog, ManualDialog, Settings, single_instance
 
 ANIM_MS = 190
@@ -2380,7 +2381,7 @@ class App:
         e += [("sub", "Iniciar sesión", [("item", "claude_login", "Claude CLI (dato exacto de Claude)", False),
                                          ("item", "codex_login:personal", "Codex · Personal", False),
                                          ("item", "codex_login:business", "Codex · Business", False)]),
-              ("sep",), ("item", "quit", "Salir", False)]
+              ("sep",), ("item", "about", about.LABEL, False), ("item", "quit", "Salir", False)]
         return e
 
     def set_cfg(self, **kw):
@@ -2465,6 +2466,8 @@ class App:
             self.opacity = float(c[8:])
             self.set_cfg(opacity=self.opacity)
             self._rerender()
+        elif c == "about":
+            about.show_about(self)
         elif c == "settings":
             Settings(self)
         elif c == "calibrate":
