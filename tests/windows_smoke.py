@@ -437,15 +437,23 @@ def scenarios():
           a.cfg['quota_alerts']['Claude']['5h']['low'])
     a.close_panel(instant=True)
     a.command('order_pill'); yield 150
-    dialog = next(w for w in a.root.winfo_children() if getattr(w, 'title', lambda: '')() == 'Ordenar píldora')
+    dialog = next(w for w in a.root.winfo_children() if getattr(w, 'title', lambda: '')() == 'Configurar píldora')
     body = dialog.winfo_children()[0]
-    listing = next(w for w in body.winfo_children() if w.winfo_class() == 'Listbox')
-    listing.selection_clear(0, 'end')
-    listing.selection_set(1)
+    listing = next(w for w in body.winfo_children() if w.winfo_class() == 'Treeview')
     buttons = {w.cget('text'): w for w in body.winfo_children() if w.winfo_class() == 'TButton'}
-    buttons['Fijar / quitar'].invoke()
-    buttons['Guardar'].invoke()
+    listing.selection_set('0'); yield 30
+    buttons['Quitar'].invoke()
+    check('La cuenta quitada sigue en la lista', listing.item('0', 'values')[:2] == ('Codex · Personal', 'No'))
+    listing.selection_set('1'); yield 30
+    buttons['Fijar'].invoke()
+    footer = next(w for w in body.winfo_children() if w.winfo_class() == 'TFrame')
+    next(w for w in footer.winfo_children() if w.cget('text') == 'Guardar').invoke()
     check('Favorito individual aparece primero', a.bar_rows()[0]['account']['name'] == 'Codex · Business')
+    check('Quitar sólo afecta la píldora', 'Codex · Personal' not in {r['account']['name'] for r in a.bar_rows()} and
+          'Codex · Personal' in {r['account']['name'] for r in a.view_rows()})
+    a.command('bar_provider:codex')
+    check('Mostrar un proveedor vuelve a incluir sus dos cuentas', sum(
+        core.provider_id(r['account']) == 'codex' for r in a.bar_rows()) == 2)
     a.command('bar_provider:codex')
     check('Ocultar el proveedor prevalece sobre el favorito', all(core.provider_id(r['account']) != 'codex' for r in a.bar_rows()))
 

@@ -64,14 +64,14 @@ Las aplicaciones empaquetadas de Windows pueden redirigir la instalación por us
 
 Hacé clic en una burbuja de cuenta o en el icono de la bandeja para abrir el panel. Con clic derecho podés configurar las cuentas, el tamaño, el estilo, la opacidad y el anclaje.
 
-En **Mostrar en la barra**, marcá los proveedores que querés ver en la píldora. El panel de límites sigue mostrando las cuentas configuradas y los proveedores detectados.
+En **Configurar píldora…**, elegí qué cuentas aparecen en la píldora. El menú **Mostrar en la barra** controla todas las cuentas de un proveedor a la vez. El panel de límites sigue mostrando las cuentas configuradas y los proveedores detectados.
 
 Si falla una consulta, el icono del proveedor muestra un **!** rojo abajo a la derecha y su tarjeta se tiñe de rojo. El motivo aparece en la tarjeta y al pasar el mouse por su burbuja. Cuando hay más tarjetas de las que entran en pantalla, usá las flechas al pie del panel para pasar de página.
 
 - **Diagnóstico.** Hacé clic en el estado de una tarjeta o en la burbuja con **!**. El detalle indica la fuente y la hora de cada lectura. **Reintentar** consulta esa cuenta y mantiene el último valor disponible con su fecha.
 - **Avisos.** Desde el detalle podés activar avisos de Windows por cuota baja o renovación. Elegí el porcentaje restante por ventana. El umbral inicial es 15 %.
 - **Historial.** Elegí 24 horas, 7 días o 30 días. Usá **Siguiente serie** para recorrer las ventanas, los saldos y las unidades disponibles. Los cortes indican períodos sin lecturas.
-- **Ordenar píldora…** Desde el menú de bandeja podés fijar y ordenar cuentas individuales. **Mostrar en la barra** controla la visibilidad de cada proveedor.
+- **Configurar píldora…** Usá **Mostrar** o **Quitar** para cambiar la visibilidad de la cuenta seleccionada. **Fijar** la coloca al principio y **Subir** y **Bajar** cambian el orden. Cuando guardás tu selección, las cuentas detectadas más adelante quedan disponibles para agregar.
 
 ### Conectar Claude
 

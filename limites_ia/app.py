@@ -343,9 +343,21 @@ class App:
         return result
 
     def bar_rows(self):
-        hidden = set(self.cfg.get('hidden_bar_providers') or ())
-        rows = [row for row in self.view_rows() if core.provider_id(row['account']) not in hidden]
+        selected = self.cfg.get('visible_bar_accounts')
+        if selected is None:
+            hidden = set(self.cfg.get('hidden_bar_providers') or ())
+            rows = [row for row in self.view_rows() if core.provider_id(row['account']) not in hidden]
+        else:
+            visible = set(selected)
+            rows = [row for row in self.view_rows() if core.row_key(row['account']) in visible]
         return quota_monitor.ordered(rows, self.cfg)
+
+    def _save_pill_preferences(self, **preferences):
+        self.set_cfg(**preferences)
+        self.hover = None
+        self.hide_tip()
+        self.render_pill()
+        self.update_tray()
 
     # ------------------------------------------------------------------ geometría
     def screen(self):
@@ -2177,64 +2189,127 @@ class App:
         window.bind('<Escape>', lambda _: window.destroy())
 
     def _order_pill(self):
-        window = tk.Toplevel(self.root)
-        window.title('Ordenar píldora')
+        current = getattr(self, '_pill_settings_window', None)
+        if current is not None and current.winfo_exists():
+            current.lift()
+            winshell.force_front(winshell.toplevel_hwnd(current))
+            return
+        window = self._pill_settings_window = tk.Toplevel(self.root)
+        window.title('Configurar píldora')
+        window.attributes('-topmost', True)
         body = ttk.Frame(window, padding=16)
         body.pack(fill='both', expand=True)
+        ttk.Label(body, text='Elegí qué cuentas aparecen en la píldora.', font=('Segoe UI', 11, 'bold')).grid(
+            row=0, column=0, columnspan=3, sticky='w')
+        ttk.Label(body, text='Quitar oculta la cuenta de la píldora. El escaneo sigue activo.').grid(
+            row=1, column=0, columnspan=3, sticky='w', pady=(4, 12))
+
         rows = quota_monitor.ordered(self.view_rows(), self.cfg)
+        keys = [core.row_key(row['account']) for row in rows]
         favorites = set(self.cfg.get('bar_favorites') or ())
-        hidden = set(self.cfg.get('hidden_bar_providers') or ())
-        listing = tk.Listbox(body, width=44, height=min(14, max(4, len(rows))), exportselection=False)
-        listing.grid(row=0, column=0, rowspan=4, sticky='nsew')
+        selected = self.cfg.get('visible_bar_accounts')
+        visible = (set(selected) if selected is not None else
+                   {core.row_key(row['account']) for row in self.bar_rows()})
+        listing = ttk.Treeview(body, columns=('account', 'visibility', 'pin'), show='headings',
+                               selectmode='browse', height=min(12, max(4, len(rows))))
+        for column, title, width in (('account', 'Cuenta detectada', 235),
+                                     ('visibility', 'En píldora', 90), ('pin', 'Fijada', 60)):
+            listing.heading(column, text=title)
+            listing.column(column, width=width, stretch=column == 'account',
+                           anchor='w' if column == 'account' else 'center')
+
+        listing.grid(row=2, column=0, rowspan=6, sticky='nsew')
         scrollbar = ttk.Scrollbar(body, command=listing.yview)
-        scrollbar.grid(row=0, column=1, rowspan=4, sticky='ns')
+        scrollbar.grid(row=2, column=1, rowspan=6, sticky='ns')
         listing.configure(yscrollcommand=scrollbar.set)
-        body.rowconfigure(3, weight=1)
+        body.rowconfigure(7, weight=1)
         body.columnconfigure(0, weight=1)
 
-        def draw(index):
-            listing.delete(0, 'end')
-            for row in rows:
-                account = row['account']
-                key = core.row_key(account)
-                mark = '★ ' if key in favorites else '   '
-                suffix = ' · Oculta' if core.provider_id(account) in hidden else ''
-                listing.insert('end', mark + account['name'] + suffix)
-            if rows:
-                listing.selection_set(index)
-                listing.see(index)
+        def selected_index():
+            return int(listing.selection()[0]) if listing.selection() else None
 
-        def change(step=0):
-            if not listing.curselection():
+        def same_group(index, other):
+            return (0 <= other < len(keys) and
+                    (keys[index] in favorites) == (keys[other] in favorites))
+
+        def sync_buttons(_=None):
+            index = selected_index()
+            key = keys[index] if index is not None else None
+            show.state(['!disabled'] if key is not None and key not in visible else ['disabled'])
+            remove.state(['!disabled'] if key in visible else ['disabled'])
+            pin.configure(text='Desfijar' if key in favorites else 'Fijar')
+            pin.state(['!disabled'] if key in visible else ['disabled'])
+            for delta, button in ((-1, up), (1, down)):
+                button.state(['!disabled'] if index is not None and same_group(index, index+delta) else ['disabled'])
+
+        def draw(index=None):
+            listing.delete(*listing.get_children())
+            for i, row in enumerate(rows):
+                key = keys[i]
+                listing.insert('', 'end', iid=str(i), values=(
+                    row['account']['name'], 'Sí' if key in visible else 'No', 'Sí' if key in favorites else '—'))
+            if index is not None and rows:
+                listing.selection_set(str(index))
+                listing.focus(str(index))
+                listing.see(str(index))
+            sync_buttons()
+
+        def set_visible(want_visible):
+            index = selected_index()
+            if index is None:
                 return
-            index = listing.curselection()[0]
-            row = rows[index]
-            key = core.row_key(row['account'])
-            if not step:
-                favorites.symmetric_difference_update((key,))
-                rows.sort(key=lambda item: core.row_key(item['account']) not in favorites)
+            key = keys[index]
+            if want_visible:
+                visible.add(key)
             else:
-                other = index+step
-                if 0 <= other < len(rows) and ((key in favorites) ==
-                                              (core.row_key(rows[other]['account']) in favorites)):
-                    rows[index], rows[other] = rows[other], row
-            draw(rows.index(row))
+                visible.discard(key)
+                if key in favorites:
+                    change_pin()
+                    return
+            draw(index)
+
+        def change_pin():
+            index = selected_index()
+            if index is None:
+                return
+            key = keys[index]
+            favorites.symmetric_difference_update((key,))
+            rows.sort(key=lambda row: core.row_key(row['account']) not in favorites)
+            keys[:] = [core.row_key(row['account']) for row in rows]
+            draw(keys.index(key))
+
+        def move(delta):
+            index = selected_index()
+            if index is not None and same_group(index, index+delta):
+                other = index+delta
+                rows[index], rows[other] = rows[other], rows[index]
+                keys[index], keys[other] = keys[other], keys[index]
+                draw(other)
 
         def save():
-            order = [core.row_key(r['account']) for r in rows]
-            order.extend(key for key in self.cfg.get('bar_account_order', []) if key not in order)
-            self.set_cfg(bar_account_order=order, bar_favorites=sorted(favorites))
-            self.hover = None
-            self.hide_tip()
-            self.render_pill()
-            self.update_tray()
+            order = keys + [key for key in self.cfg.get('bar_account_order', []) if key not in keys]
+            self._save_pill_preferences(visible_bar_accounts=sorted(visible), bar_account_order=order,
+                                        bar_favorites=sorted(favorites))
             window.destroy()
 
-        for i, (label, command) in enumerate((('Fijar / quitar', change), ('Subir', lambda: change(-1)),
-                                              ('Bajar', lambda: change(1)), ('Guardar', save))):
-            ttk.Button(body, text=label, command=command).grid(row=i, column=2, sticky='new', padx=(8, 0), pady=(0, 4))
-        draw(0)
+        show = ttk.Button(body, text='Mostrar', command=lambda: set_visible(True))
+        remove = ttk.Button(body, text='Quitar', command=lambda: set_visible(False))
+        pin = ttk.Button(body, text='Fijar', command=change_pin)
+        up = ttk.Button(body, text='Subir', command=lambda: move(-1))
+        down = ttk.Button(body, text='Bajar', command=lambda: move(1))
+        for i, button in enumerate((show, remove, pin, up, down), 2):
+            button.grid(row=i, column=2, sticky='ew', padx=(12, 0), pady=(0, 4))
+        if not rows:
+            ttk.Label(body, text='Las cuentas aparecerán cuando termine la detección.').grid(
+                row=8, column=0, columnspan=3, sticky='w', pady=(8, 0))
+        footer = ttk.Frame(body)
+        footer.grid(row=9, column=0, columnspan=3, sticky='e', pady=(12, 0))
+        ttk.Button(footer, text='Cancelar', command=window.destroy).pack(side='left', padx=(0, 8))
+        ttk.Button(footer, text='Guardar', command=save, state='normal' if rows else 'disabled').pack(side='left')
+        listing.bind('<<TreeviewSelect>>', sync_buttons)
         window.bind('<Escape>', lambda _: window.destroy())
+        draw(0)
+        listing.focus_set()
 
     def _refresh_claude(self, home):
         rows = [r['account'] for r in self.view_rows() if r['account'].get('type') == 'claude_exact'
@@ -2353,8 +2428,10 @@ class App:
         layouts = [("item", "layout:horizontal", "Horizontal (en la barra de tareas)", self.layout == "horizontal"),
                    ("item", "layout:vertical", "Vertical (tarjeta)", self.layout == "vertical")]
         detected = {core.provider_id(row['account']) for row in self.view_rows()}
-        hidden = set(self.cfg.get('hidden_bar_providers') or ())
-        bar_providers = [('item', 'bar_provider:'+key, label, key not in hidden)
+        visible = {core.row_key(row['account']) for row in self.bar_rows()}
+        partially_hidden = {core.provider_id(row['account']) for row in self.view_rows()
+                            if core.row_key(row['account']) not in visible}
+        bar_providers = [('item', 'bar_provider:'+key, label, key not in partially_hidden)
                          for key, label in core.BAR_PROVIDERS.items() if key in detected]
         manual = [("item", "manual:%d" % i, a["name"], False)
                   for i, a in enumerate(self.cfg["accounts"]) if a.get("type") == "manual"]
@@ -2368,7 +2445,7 @@ class App:
             e += [("sub", "Opacidad", ops), ("sub", "Desenfoque del panel (Windows 11)", blurs)]
         if bar_providers:
             e.append(('sub', 'Mostrar en la barra', bar_providers))
-            e.append(('item', 'order_pill', 'Ordenar píldora…', False))
+        e.append(('item', 'order_pill', 'Configurar píldora…', False))
         e += [("item", "dock", "Anclar a la barra de tareas", self.dock),
              ("item", "bubble", "Mostrar píldora", self.show_bubble),
              ("item", "pill_coordinator", "Mostrar Coordinador", self.show_pill_coordinator),
@@ -2401,13 +2478,17 @@ class App:
         elif c.startswith('bar_provider:'):
             key = c.removeprefix('bar_provider:')
             if key in core.BAR_PROVIDERS:
-                hidden = set(self.cfg.get('hidden_bar_providers') or ())
-                hidden.symmetric_difference_update((key,))
-                self.set_cfg(hidden_bar_providers=sorted(hidden))
-                self.hover = None
-                self.hide_tip()
-                self.render_pill()
-                self.update_tray()
+                selected = self.cfg.get('visible_bar_accounts')
+                if selected is None:
+                    hidden = set(self.cfg.get('hidden_bar_providers') or ())
+                    hidden.symmetric_difference_update((key,))
+                    self._save_pill_preferences(hidden_bar_providers=sorted(hidden))
+                else:
+                    visible = set(selected)
+                    group = {core.row_key(row['account']) for row in self.view_rows()
+                             if core.provider_id(row['account']) == key}
+                    visible = visible - group if group <= visible else visible | group
+                    self._save_pill_preferences(visible_bar_accounts=sorted(visible))
         elif c == "coord_panel":
             if not self.panel_open or not self.coord_side or self.reset_panel:
                 self._toggle_coord()
