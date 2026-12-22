@@ -329,9 +329,13 @@ def antigravity_usage(account, now=None):
         w = g.get(win)
         if not w:
             out[win] = core._empty(detail="sin este límite")
+        elif not live and (now >= snap["ts"] + span or (w["reset"] and now >= w["reset"])):
+            out[win] = core._empty(detail="Última lectura vencida · abrí Antigravity")
         else:
             # sin resetTime y 100% libre = ventana sin usar todavía
             out[win] = _window(w["used"], w["reset"], snap["ts"], span, detail=detail, now=now)
+            if not live:
+                out[win]['valid_until'] = snap['ts'] + span
         if problem:
             out[win]["problem"] = problem
     return out
@@ -339,7 +343,7 @@ def antigravity_usage(account, now=None):
 
 # ------------------------------------------------------------------ Claude exacto
 def claude_usage(account, now=None):
-    """Prefiere la statusline reciente y, para la cuenta predeterminada, el historial de Desktop."""
+    """Selecciona la observación más reciente de cada ventana de Claude."""
     now = now or time.time()
     windows = (("5h", "five_hour", core.H5), ("week", "seven_day", core.WEEK))
     exact = account.get("exact") is not False
@@ -355,35 +359,39 @@ def claude_usage(account, now=None):
                 ts, pct, reset = reading
                 detail = 'último dato de Claude Code' if now-ts > 180 else ''
                 observed[win] = _window(pct, reset, ts, span, detail=detail, now=now)
+    default_profile = home == (Path.home() / '.claude').resolve()
+    desktop, history = claude_connection.desktop_usage(now) if exact and default_profile else (False, {})
+    visible = claude_connection.desktop_visible_usage(now) if desktop else {}
+    for readings in (history, visible):
+        for win, reading in readings.items():
+            current = observed.get(win)
+            if current is None or reading['updated_at'] > current['updated_at']:
+                observed[win] = reading
     fresh = any(now-row['updated_at'] <= 180 for row in observed.values())
     action = None
     if not exact:
         detail = 'Estimación de Claude sin calibrar'
+    elif desktop or visible:
+        detail = 'Abrí Uso en Claude Desktop para actualizar esta ventana'
+        if any(win not in observed or now-observed[win]['updated_at'] > 180 for win, _, _ in windows):
+            action = 'desktop'
     elif fresh:
         detail = 'Claude Code todavía no informó esta ventana'
     else:
-        default_profile = home == (Path.home() / '.claude').resolve()
-        desktop, readings = claude_connection.desktop_usage(now) if default_profile else (False, {})
-        if desktop:
-            observed = readings or observed
-            detail = 'Abrí el indicador de uso en Claude Desktop'
-            if len(readings) < len(windows) or any(now-row['updated_at'] > 180 for row in readings.values()):
-                action = 'desktop'
+        auth = claude_connection.auth_status(home)
+        statusline = claude_connection.statusline_kind(home)
+        if auth == 'login':
+            action, detail = 'login', 'Iniciá sesión en Claude Code'
+        elif auth == 'missing':
+            action, detail = 'install', 'Instalá Claude Code para conectar su uso'
+        elif auth == 'api':
+            detail = 'Esta conexión de Claude no informa cuota de suscripción'
+        elif statusline == 'missing':
+            action, detail = 'setup', 'Conectá la barra de estado de Claude Code'
+        elif statusline == 'custom':
+            action, detail = 'custom', 'La barra de estado de Claude Code es personalizada'
         else:
-            auth = claude_connection.auth_status(home)
-            statusline = claude_connection.statusline_kind(home)
-            if auth == 'login':
-                action, detail = 'login', 'Iniciá sesión en Claude Code'
-            elif auth == 'missing':
-                action, detail = 'install', 'Instalá Claude Code para conectar su uso'
-            elif auth == 'api':
-                detail = 'Esta conexión de Claude no informa cuota de suscripción'
-            elif statusline == 'missing':
-                action, detail = 'setup', 'Conectá la barra de estado de Claude Code'
-            elif statusline == 'custom':
-                action, detail = 'custom', 'La barra de estado de Claude Code es personalizada'
-            else:
-                action, detail = 'open', 'Esperando una lectura nueva de Claude Code'
+            action, detail = 'open', 'Esperando una lectura nueva de Claude Code'
     out = dict(observed)
     estimates = None
     for win, _, _ in windows:
@@ -441,6 +449,18 @@ def _ws_default_name(plan, wsname):
     if (plan or "").lower() in BUSINESS_PLANS:
         return "Business"
     return "Personal"
+
+
+def _codex_window_label(span, fallback):
+    if not span:
+        return fallback
+    if span == core.WEEK:
+        return 'Semana'
+    if span % 86400 == 0:
+        return f'{span // 86400} días'
+    if span % 3600 == 0:
+        return f'{span // 3600} h'
+    return f'{span // 60} min'
 
 
 def codex_workspaces_rows(account, now=None, *, workspace=None, only_home=None):
@@ -527,6 +547,8 @@ def codex_workspaces_rows(account, now=None, *, workspace=None, only_home=None):
                "color": core.PALETTE[(i * 3) % len(core.PALETTE)] if not names.get(key + ":color") else
                names[key + ":color"], "workspace_key": key, "parent": account.get("name"),
                "codex_home": s.get("home") or homes[0]}
+        sub['windows'] = tuple((win, _codex_window_label((s.get('win', {}).get(win) or {}).get('span'), label))
+                               for win, label in (('5h', '5 h'), ('week', 'Semana')))
         rows.append((sub, data))
     if not rows:
         problem = next(filter(None, map(_codex_problem, errors.values())), None)

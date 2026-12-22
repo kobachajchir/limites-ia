@@ -814,7 +814,7 @@ def _row(c, t, u, r, x1, y, x2, rh, now, motion):
             c.rrect(bx1, yy - bh / 2, max(bx1 + bh, bx1 + (bx2 - bx1) * f / 100.0), yy + bh / 2, bh / 2,
                     fill=level(t, f))
         lt = d.get('metric') or 'Reinicio: ' + left_text(d, win, now)
-        if d.get('observation'):
+        if d.get('observation') and not d.get('resets_at'):
             lt = d['observation'] + ' · ' + core.fmt_ago(d.get('updated_at'), now)
         elif (d.get('detail') or '').startswith('último dato'):
             lt += ' · Último dato'
@@ -1024,7 +1024,7 @@ def tip(row, t, u, now):
             lines.append((lab, d.get('metric') or d.get("detail") or "sin datos", None, ""))
         else:
             rest = d.get('metric') or "reinicia en " + left_text(d, win, now)
-            if d.get('observation'):
+            if d.get('observation') and not d.get('resets_at'):
                 rest = d['observation'] + ' · ' + core.fmt_ago(d.get('updated_at'), now)
             lines.append((lab, "%d%% libre" % round(f), f, rest))
     source = _source_row(row)

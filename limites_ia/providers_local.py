@@ -24,8 +24,22 @@ def _gemini_home():
     return Path(os.environ.get('GEMINI_CLI_HOME') or '~').expanduser() / '.gemini'
 
 
+@lru_cache(maxsize=4)
+def _copilot_shim_ready(exe, _interval):
+    try:
+        probe = subprocess.run([exe, '--version'], capture_output=True, timeout=3,
+                               creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        return probe.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
 def _copilot_exe():
-    return shutil.which(os.environ.get('COPILOT_CLI_PATH') or 'copilot')
+    exe = shutil.which(os.environ.get('COPILOT_CLI_PATH') or 'copilot')
+    if exe and 'copilot-shim' in Path(os.path.normcase(exe)).parts:
+        if not _copilot_shim_ready(exe, int(time.monotonic() // 300)):
+            return None
+    return exe
 
 
 def discover():
@@ -157,11 +171,11 @@ def copilot_usage(_account, now, *, force=False):
     global _copilot_cache
     exe = _copilot_exe()
     home = Path(os.environ.get('COPILOT_HOME') or '~/.copilot').expanduser()
-    missing = 'Iniciá sesión en GitHub Copilot CLI'
+    missing = 'Instalá GitHub Copilot CLI'
     quotas = {}
     problem = None
     ts = now
-    if exe and ('copilot-shim' not in Path(os.path.normcase(exe)).parts or (home / 'config.json').is_file()):
+    if exe:
         with _copilot_lock:
             if force or _copilot_cache is None or (exe, home) != _copilot_cache[:2] or now-_copilot_cache[2] >= 300:
                 try:

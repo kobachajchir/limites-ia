@@ -88,7 +88,8 @@ class QuotaMonitor:
                     fresh = fresh and (not d.get('resets_at') or d['resets_at'] > now)
                     if good is None or d['updated_at'] >= good['updated_at']:
                         saved['reading'] = {field: d.get(field) for field in
-                                            ('used_pct', 'metric', 'updated_at', 'source', 'resets_at', 'observation')}
+                                            ('used_pct', 'metric', 'updated_at', 'source', 'resets_at', 'observation',
+                                             'valid_until')}
                         self._record(key, win, d, saved, events)
                         if fresh and d['source'] != 'local' and now-d['updated_at'] <= 300:
                             self._alert(row['account']['name'], label, d, preferences.get(key, {}).get(win, {}),
@@ -115,6 +116,15 @@ class QuotaMonitor:
         for win, _ in windows(row):
             d = row['data'].get(win) or {}
             reset = d.get('resets_at')
+            deadline = d.get('valid_until')
+            if d.get('observation') == 'Claude Desktop' and d.get('updated_at'):
+                span = core.H5 if win == '5h' else core.WEEK
+                deadline = deadline or d['updated_at'] + span
+            elif row['account'].get('type') == 'antigravity' and d.get('updated_at') and d.get('stale'):
+                deadline = deadline or d['updated_at'] + (core.H5 if win == '5h' else core.WEEK)
+            if deadline and deadline <= now:
+                d['previous'] = True
+                d['detail'] = 'último dato · lectura vencida'
             if reset and reset <= now and (observation(d) or d.get('stale')):
                 d['previous'] = True
                 d['detail'] = 'último dato · ventana finalizada'

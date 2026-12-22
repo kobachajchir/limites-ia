@@ -115,11 +115,11 @@ class CodexWorkspaceDedupTests(unittest.TestCase):
                                   "BUSINESS": {"plan": "team", "live_plan": "team", "ts": 0, "win": {}}}}
             with patch.object(live, "_load_state", return_value=state), patch.object(live, "_save_state"), \
                     patch.object(live, "codex_rate_limits", return_value=(None, None, "x")):
-                rows = live.codex_workspaces_rows({"name": "Codex", "codex_homes": [d]})
+                rows = live.codex_workspaces_rows({"name": "Codex", "codex_homes": [d]},
+                                                 now=core._iso_ts("2026-11-28T20:01:00Z"))
         names = [sub["name"] for sub, _ in rows]
         self.assertEqual(len(names), len(set(names)), names)
         self.assertEqual(sorted(n.split("(")[-1] for n in names), ["plus)", "team)"])
-        _ = core
 
 
 if __name__ == "__main__":

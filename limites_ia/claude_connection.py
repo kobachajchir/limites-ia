@@ -1,4 +1,5 @@
 """Fuentes locales y recuperación de la conexión de Claude Code."""
+import datetime as dt
 import json
 import math
 import os
@@ -115,6 +116,59 @@ def set_statusline(home, python, script, target, *, enabled=True):
         if temp:
             temp.unlink(missing_ok=True)
     return 'changed'
+
+
+def desktop_visible_usage(now):
+    """Lee los indicadores de cuota publicados por la interfaz de Claude Desktop."""
+    if os.name != 'nt':
+        return {}
+    script = Path(__file__).with_name('claude_desktop_usage.ps1')
+    try:
+        result = subprocess.run(
+            ['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', script.read_text(encoding='utf-8')],
+            capture_output=True, text=True, encoding='utf-8', timeout=6,
+            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+        )
+        readings = json.loads(result.stdout) if result.returncode == 0 else {}
+    except (OSError, UnicodeError, subprocess.TimeoutExpired, ValueError):
+        return {}
+    if not isinstance(readings, dict):
+        return {}
+    data = {}
+    for key in ('5h', 'week'):
+        entry = readings.get(key)
+        if not isinstance(entry, dict):
+            continue
+        pct, age = entry.get('pct'), entry.get('age')
+        span = core.H5 if key == '5h' else core.WEEK
+        if type(pct) in (int, float) and type(age) in (int, float) and 0 <= pct <= 100 and 0 <= age < span:
+            stamp = now-age
+            reset = _desktop_reset(entry.get('reset'), stamp, span)
+            if reset and reset <= now:
+                continue
+            detail = 'último dato de Claude Desktop' if age > 180 else ''
+            data[key] = dict(core._empty('reported', detail), used_pct=pct, updated_at=stamp, resets_at=reset,
+                             observation='Claude Desktop', valid_until=reset or stamp+span)
+    return data
+
+
+def _desktop_reset(label, now, span):
+    if not isinstance(label, str):
+        return None
+    local = dt.datetime.fromtimestamp(now)
+    if label.startswith('at '):
+        try:
+            clock = dt.datetime.strptime(label[3:], '%I:%M %p').time()
+        except ValueError:
+            return None
+        candidates = [dt.datetime.combine(local.date() + dt.timedelta(days=offset), clock) for offset in (0, 1)]
+    else:
+        try:
+            candidates = [dt.datetime.strptime(f'{year} {label}', '%Y %b %d, %I:%M %p')
+                          for year in (local.year, local.year+1)]
+        except ValueError:
+            return None
+    return next((ts for candidate in candidates if now < (ts := candidate.timestamp()) <= now+span+60), None)
 
 
 def desktop_usage(now):
